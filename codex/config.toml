@@ -1,0 +1,3 @@
+[mcp_servers.dotmax]
+url = "https://mcp.dotmax.net/mcp"
+scopes = ["health:read", "logs:write", "device:read"]

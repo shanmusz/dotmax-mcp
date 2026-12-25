@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "dotmax": {
+      "type": "http",
+      "url": "https://mcp.dotmax.net/mcp"
+    }
+  }
+}

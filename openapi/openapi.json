@@ -1,0 +1,152 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "DOTMAX Wellness",
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "https://mcp.dotmax.net"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "dotmax": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The host must obtain user authorization through DOTMAX OAuth 2.1 with PKCE S256."
+      }
+    }
+  },
+  "paths": {
+    "/mcp": {
+      "post": {
+        "operationId": "dotmaxToolCall",
+        "summary": "Search authorized DOTMAX tools or invoke one after user confirmation",
+        "security": [
+          {
+            "dotmax": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "jsonrpc",
+                  "id",
+                  "method",
+                  "params"
+                ],
+                "properties": {
+                  "jsonrpc": {
+                    "type": "string",
+                    "enum": [
+                      "2.0"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "tools/call"
+                    ]
+                  },
+                  "params": {
+                    "type": "object",
+                    "required": [
+                      "name",
+                      "arguments"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "enum": [
+                          "search",
+                          "invoke"
+                        ]
+                      },
+                      "arguments": {
+                        "type": "object",
+                        "additionalProperties": true,
+                        "description": "search accepts query, category, limit. invoke requires tool and accepts arguments and intent."
+                      }
+                    }
+                  }
+                }
+              },
+              "examples": {
+                "search": {
+                  "value": {
+                    "jsonrpc": "2.0",
+                    "id": "1",
+                    "method": "tools/call",
+                    "params": {
+                      "name": "search",
+                      "arguments": {
+                        "query": "RingConn"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON-RPC response. Inspect error and result.isError.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "jsonrpc": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "result": {
+                      "type": "object",
+                      "properties": {
+                        "isError": {
+                          "type": "boolean"
+                        },
+                        "structuredContent": {
+                          "type": "object",
+                          "additionalProperties": true
+                        },
+                        "content": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Access denied"
+          }
+        }
+      }
+    }
+  }
+}

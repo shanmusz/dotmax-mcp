@@ -1,0 +1,9 @@
+{
+  "name": "dotmax-health",
+  "version": "1.0.0",
+  "description": "Explore DOTMAX G1 wellness trends and log entries with your approval.",
+  "author": {"name": "Shanmu / DOTMAX", "url": "https://dotmax.net"},
+  "homepage": "https://dotmax.net",
+  "repository": "https://github.com/shanmusz/dotmax-mcp",
+  "license": "MIT"
+}

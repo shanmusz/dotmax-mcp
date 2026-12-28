@@ -1,1 +1,4 @@
 /.local-dotmax/
+/.agents/mcp_config.json
+/.codex/config.toml
+/.shanmu/workspace.json

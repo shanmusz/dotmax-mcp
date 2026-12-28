@@ -2,7 +2,16 @@
 
 [简体中文](README.zh-CN.md) · [DOTMAX G1](https://dotmax.net) · [Manage connections](https://mcp.dotmax.net/oauth/connections)
 
-[DOTMAX G1](https://dotmax.net) mounts on the toilet rim and tracks protein metabolism (`UREA`), fat burning (`KET`) and hydration (`HI`) trends at home. Connect your assistant to review these trends alongside food and water logs, record an entry you approve, or check your device status.
+[DOTMAX G1](https://dotmax.net) mounts on the toilet rim and tracks protein metabolism (`UREA`), fat burning (`KET`) and hydration (`HI`) trends at home. Connect your assistant to review these trends alongside food, water, weight and manual wellness logs, record an entry you approve, or check your device status.
+
+## What's included (v0.3.0 · `2026.12.25.27t`)
+
+- **27 wellness tools** via `search` and `invoke`: G1 daily summaries, urine snapshots, trends, reports and goals; diet catalog search/detail and meal logs; water, weight, medication and mood logs; connected device status; manual & external indicators (`indicators.manual.*`); and private photo uploads (`media.upload`).
+- **Secure photo relay (`media.upload`)**: Privately uploads meal or weight journey photos (JPEG, PNG or WebP, up to 5 MiB) and returns only an opaque `mediaId`—never exposing storage paths, bucket names or credentials.
+- **Nutrition catalog detail & full schema**: `diet.foods.detail` retrieves complete nutrition facts and `dataVersion`, while `diet.records.create` accepts structured `foodSnapshot` and `nutritionDetails` (fiber, sugar, sodium, GI/GL and nutrition source).
+- **Imperial & metric units**: Native support for `weightLbs` / `weightKg` (`weight.records.create`) and `amountOz` / `amountMl` (`water.records.create`) with automatic server-side conversion and validation.
+- **Dynamic bilingual authorization (`EN / 中文`)**: OAuth 2.1 consent and connection management pages automatically adapt to English and Simplified Chinese with an in-page language switcher.
+- **Dynamic manual indicators & catalog self-healing**: `search` returns per-session `dynamicIndicators` and a `catalogVersion` fingerprint. Passing `catalogVersion` on `invoke` returns `409 CATALOG_OUTDATED` whenever schemas or indicators update, letting your assistant refresh via `search` automatically.
 
 ## Connect your assistant
 
@@ -22,12 +31,12 @@ Client features vary by version and workspace. For Codex, the equivalent install
 
 ## Choose what to share
 
-Sign in on the DOTMAX authorization page. OAuth 2.1 uses an authorization code with PKCE S256. Review the client name and grant only the permissions you need.
+Sign in on the DOTMAX authorization page (supports **EN / 中文**). OAuth 2.1 uses an authorization code with PKCE S256. Review the client name and grant only the permissions you need.
 
 | Permission | Access |
 | --- | --- |
-| `health:read` | Read wellness trends and logs |
-| `logs:write` | Create, update or delete supported records |
+| `health:read` | Read wellness trends, nutrition catalog and logs |
+| `logs:write` | Create, update or delete supported records and upload photos |
 | `device:read` | View linked devices and their status |
 
 Your assistant can receive data returned by authorized calls. Review your client's data practices before connecting. Keep credentials out of chats and configuration files. [Revoke access](https://mcp.dotmax.net/oauth/connections) at any time.
@@ -36,7 +45,7 @@ Your assistant can receive data returned by authorized calls. Review your client
 
 > Show my hydration trend for the past week alongside my water logs. Point out days with missing records.
 
-The server exposes two tools. `search` discovers operations and their required permissions. `invoke` runs a selected operation. Review the details before approving any change to your records.
+The server exposes two meta-tools. `search` discovers operations, schemas, `dynamicIndicators` and `catalogVersion`. `invoke` runs a selected operation. Review the details before approving any change to your records.
 
 ## General wellness
 

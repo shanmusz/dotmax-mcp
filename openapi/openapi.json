@@ -2,7 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "DOTMAX Wellness",
-    "version": "1.0.0"
+    "version": "0.3.0",
+    "description": "DOTMAX MCP Streamable HTTP JSON-RPC gateway (v0.3.0, 27-tool catalog 2026.12.25.27t). Supports search/invoke discovery, diet.foods.detail and full nutritionDetails/foodSnapshot logging, private media.upload returning opaque mediaId, dynamic manual/external indicators (indicators.manual.list/create/delete), imperial units (weightLbs/amountOz), and catalogVersion self-healing (409 CATALOG_OUTDATED)."
   },
   "servers": [
     {
@@ -73,7 +74,39 @@
                       "arguments": {
                         "type": "object",
                         "additionalProperties": true,
-                        "description": "search accepts query, category, limit. invoke requires tool and accepts arguments and intent."
+                        "description": "For search: accepts query, category, limit; returns matching tools from the 27-tool catalog (2026.12.25.27t, including diet.foods.detail, media.upload, indicators.manual.create/list/delete), dynamicIndicators, indicatorCatalogRefreshing, serverVersion, catalogVersion, and minCatalogVersion. For invoke: requires tool and accepts arguments, intent, and catalogVersion (pass the catalogVersion from the latest search; on 409 CATALOG_OUTDATED, re-run search before retrying). Supported tool highlights: diet.foods.detail ({scope, id}), media.upload ({purpose: diet|journey, contentBase64, filename?}) returning opaque mediaId, indicators.manual.create/list/delete using codes from dynamicIndicators, plus weightLbs/weightKg and amountOz/amountMl.",
+                        "properties": {
+                          "query": {
+                            "type": "string",
+                            "description": "Used by search: short keyword query."
+                          },
+                          "category": {
+                            "type": "string",
+                            "description": "Used by search: optional tool category filter."
+                          },
+                          "limit": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "description": "Used by search: max tools to return."
+                          },
+                          "tool": {
+                            "type": "string",
+                            "description": "Used by invoke: exact tool name returned by search (e.g., diet.foods.detail, media.upload, indicators.manual.create, indicators.manual.list, indicators.manual.delete)."
+                          },
+                          "arguments": {
+                            "type": "object",
+                            "additionalProperties": true,
+                            "description": "Used by invoke: tool-specific input payload matching the schema returned by search."
+                          },
+                          "intent": {
+                            "type": "string",
+                            "description": "Used by invoke: optional brief summary of user intent."
+                          },
+                          "catalogVersion": {
+                            "type": "string",
+                            "description": "Used by invoke: pass the catalogVersion from your latest search. If the server responds with status 409 and code CATALOG_OUTDATED, call search to refresh tools, schemas, and dynamicIndicators before retrying."
+                          }
+                        }
                       }
                     }
                   }
@@ -92,6 +125,68 @@
                       }
                     }
                   }
+                },
+                "dietFoodsDetail": {
+                  "summary": "Fetch food nutrition detail and dataVersion",
+                  "value": {
+                    "jsonrpc": "2.0",
+                    "id": "2",
+                    "method": "tools/call",
+                    "params": {
+                      "name": "invoke",
+                      "arguments": {
+                        "tool": "diet.foods.detail",
+                        "catalogVersion": "2026.12.25.27t-<hash>",
+                        "arguments": {
+                          "scope": "PLATFORM",
+                          "id": "1001"
+                        }
+                      }
+                    }
+                  }
+                },
+                "mediaUpload": {
+                  "summary": "Privately upload meal or journey photo and receive opaque mediaId",
+                  "value": {
+                    "jsonrpc": "2.0",
+                    "id": "3",
+                    "method": "tools/call",
+                    "params": {
+                      "name": "invoke",
+                      "arguments": {
+                        "tool": "media.upload",
+                        "catalogVersion": "2026.12.25.27t-<hash>",
+                        "arguments": {
+                          "purpose": "diet",
+                          "contentBase64": "<base64-encoded-jpeg-png-or-webp>",
+                          "filename": "lunch.jpg"
+                        }
+                      }
+                    }
+                  }
+                },
+                "indicatorsManualCreate": {
+                  "summary": "Log a manual or external indicator using a code from dynamicIndicators",
+                  "value": {
+                    "jsonrpc": "2.0",
+                    "id": "4",
+                    "method": "tools/call",
+                    "params": {
+                      "name": "invoke",
+                      "arguments": {
+                        "tool": "indicators.manual.create",
+                        "catalogVersion": "2026.12.25.27t-<hash>",
+                        "arguments": {
+                          "indicatorCode": "SLEEP_DURATION",
+                          "valueNum": 7.5,
+                          "unit": "h",
+                          "sourceType": "WEARABLE_IMPORT",
+                          "sourceVendor": "RingConn",
+                          "localDate": "2026-12-25"
+                        }
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -99,7 +194,7 @@
         },
         "responses": {
           "200": {
-            "description": "JSON-RPC response. Inspect error and result.isError.",
+            "description": "JSON-RPC response. Inspect error, result.isError, and result.structuredContent.status (e.g., 409 with code CATALOG_OUTDATED means refresh via search before retrying).",
             "content": {
               "application/json": {
                 "schema": {

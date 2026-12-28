@@ -2,7 +2,16 @@
 
 [English](README.md) · [DOTMAX 官网](https://dotmax.net) · [管理授权](https://mcp.dotmax.net/oauth/connections)
 
-DOTMAX G1 帮你在家查看蛋白质代谢（`UREA`）、脂肪燃烧（`KET`）和水合状态（`HI`）趋势。连接后，可让助手对照饮食、饮水记录查看趋势，或在你确认后写入记录。
+DOTMAX G1 帮你在家查看蛋白质代谢（`UREA`）、脂肪燃烧（`KET`）和水合状态（`HI`）趋势。连接后，可让助手对照饮食、饮水、体重和手填健康记录查看趋势，或在你确认后写入记录。
+
+## 核心能力（v0.3.0 · `2026.12.25.27t`）
+
+- **27 项健康工具**：通过 `search` 发现、`invoke` 执行，覆盖 G1 每日摘要/尿检快照/趋势/周月报/目标、食物营养库搜索与详情、饮食/饮水/体重/用药/心情记录、设备状态、手填与外部指标（`indicators.manual.*`）以及隐私照片上传（`media.upload`）。
+- **安全图片中转（`media.upload`）**：私密上传饮食或体重记录照片（支持 JPEG/PNG/WebP，最大 5 MiB），仅返回不透明的 `mediaId`，不暴露任何对象存储路径或凭证。
+- **营养库详情与完整 Schema**：通过 `diet.foods.detail` 获取官方食物营养详情与 `dataVersion`，写入 `diet.records.create` 时支持完整的 `foodSnapshot` 与 `nutritionDetails`（膳食纤维、糖、钠、GI/GL 与来源标注）。
+- **美制与公制单位**：`weight.records.create` 原生支持 `weightLbs` / `weightKg`，`water.records.create` 原生支持 `amountOz` / `amountMl`，由服务端自动换算并校验。
+- **动态多语言授权页（EN / 中文）**：OAuth 2.1 授权与连接管理页面自动适配中英文，并支持页内实时切换。
+- **动态开放指标与版本自愈**：`search` 返回当前会话可用的 `dynamicIndicators` 与 `catalogVersion` 指纹；`invoke` 携带 `catalogVersion` 时，如遇服务端工具或指标目录更新会返回 `409 CATALOG_OUTDATED`，助手将自动重拉 `search` 完成刷新。
 
 ## 选择客户端
 
@@ -17,9 +26,9 @@ DOTMAX G1 帮你在家查看蛋白质代谢（`UREA`）、脂肪燃烧（`KET`�
 
 ## 授权与试用
 
-在 DOTMAX 授权页核对客户端名称，按需勾选读取健康记录（`health:read`）、写入或删除记录（`logs:write`）、读取设备状态（`device:read`）。授权采用 PKCE S256。助手能接收已授权的查询结果，请先了解客户端的数据处理方式。可随时[撤销连接](https://mcp.dotmax.net/oauth/connections)。
+在 DOTMAX 授权页（支持 **EN / 中文** 切换）核对客户端名称，按需勾选读取健康记录（`health:read`）、写入/删除记录与上传照片（`logs:write`）、读取设备状态（`device:read`）。授权采用 PKCE S256。助手能接收已授权的查询结果，请先了解客户端的数据处理方式。可随时[撤销连接](https://mcp.dotmax.net/oauth/connections)。
 
-试着问「请对照过去七天的饮水记录，展示我的水合状态趋势，标出缺少记录的日期。」助手通过 `search` 查找工具，通过 `invoke` 执行操作。修改记录前请确认具体内容。
+试着问「请对照过去七天的饮水记录，展示我的水合状态趋势，标出缺少记录的日期。」助手通过 `search` 查找工具与 `dynamicIndicators`，通过 `invoke` 执行操作。修改记录前请确认具体内容。
 
 DOTMAX 仅供日常健康管理，趋势信息不能用于诊断、治疗、预防疾病或调整用药。医疗问题请咨询专业医务人员。
 

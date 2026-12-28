@@ -19,7 +19,9 @@ inbox.mkdir(exist_ok=True)
 binary = root / "dotmax-mcp"
 settings = root / "settings.json"
 if args.source:
-    subprocess.run(["go", "build", "-trimpath", "-o", binary, "./cmd/dotmax-mcp"],
+    subprocess.run(["go", "build", "-trimpath", "-ldflags",
+                    "-X dotmax/mcp/internal/server.ServerVersion=0.4.0",
+                    "-o", binary, "./cmd/dotmax-mcp"],
                    cwd=args.source, check=True)
 if args.config:
     config = json.loads(args.config.read_text())

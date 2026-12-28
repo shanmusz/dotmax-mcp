@@ -4,7 +4,7 @@
 
 [DOTMAX G1](https://dotmax.net) mounts on the toilet rim and tracks three core urine wellness indicators at home: protein metabolism (`UUNCr`, urine urea nitrogen-to-creatinine ratio, unitless; legacy `UREA` remains temporarily compatible), fat burning (`KET`, urine ketones), and hydration (`HI`, urine color in `#RRGGBB` hex). Connect your assistant to review these trends alongside food, water, weight and manual wellness logs, record an entry you approve, or check your device status.
 
-## What's included (v0.3.0 · `2026.12.25.27t`)
+## What's included (v0.4.0 · `2026.12.25.27t`)
 
 - **27 wellness tools** via `search` and `invoke`: G1 daily summaries, urine snapshots, trends, reports and goals; diet catalog search/detail and meal logs; water, weight, medication and mood logs; connected device status; manual & external indicators (`indicators.manual.*`); and private photo uploads (`media.upload`).
 - **Secure photo relay (`media.upload`)**: Privately uploads meal or weight journey photos (JPEG, PNG or WebP, up to 5 MiB) and returns only an opaque `mediaId`—never exposing storage paths, bucket names or credentials.
@@ -71,3 +71,15 @@ The server exposes two meta-tools. `search` discovers operations, schemas, `dyna
 DOTMAX is for general wellness only. Trends are informational and cannot diagnose, treat or prevent disease. Do not use them to change medication. Consult a qualified healthcare professional for medical advice.
 
 [Privacy](https://dotmax.net/info/privacy/) · [MIT license](LICENSE)
+
+### Direct uploads from Codex
+
+Local mode requires Python 3, Go 1.23+, access to the DOTMAX Go gateway source with `-local-photos`, and a DOTMAX app configuration. Run from the plugin root with your local paths.
+
+```sh
+python3 codex/local.py --source /path/to/mcp-server --config /path/to/production.local.json
+```
+
+The launcher reads `DOTMAX_AUTH_URL`, `DOTMAX_API_URL`, `DOTMAX_CLIENT_ID` and `DOTMAX_TENANT_ID`. Restart with `python3 codex/local.py`. In a second terminal run `codex mcp add dotmax-local --url http://127.0.0.1:18734/mcp` and sign in.
+
+Place only photos approved for upload in `.local-dotmax/photos/`. Local clients with write access can upload images from this directory by filename. Call `media.upload` on `dotmax-local` with `{"purpose":"diet","filePath":"breakfast.jpg"}`. The local gateway obtains a signed form from Auth and sends up to 5 MiB directly to OSS. Use the same running instance to attach the returned `mediaId` to a record before restarting.

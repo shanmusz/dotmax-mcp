@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md) · [DOTMAX G1](https://dotmax.net) · [Manage connections](https://mcp.dotmax.net/oauth/connections)
 
-[DOTMAX G1](https://dotmax.net) mounts on the toilet rim and tracks protein metabolism (`UREA`), fat burning (`KET`) and hydration (`HI`) trends at home. Connect your assistant to review these trends alongside food, water, weight and manual wellness logs, record an entry you approve, or check your device status.
+[DOTMAX G1](https://dotmax.net) mounts on the toilet rim and tracks three core urine wellness indicators at home: protein metabolism (`UUNCr`, urine urea nitrogen-to-creatinine ratio, unitless; legacy `UREA` remains temporarily compatible), fat burning (`KET`, urine ketones), and hydration (`HI`, urine color in `#RRGGBB` hex). Connect your assistant to review these trends alongside food, water, weight and manual wellness logs, record an entry you approve, or check your device status.
 
 ## What's included (v0.3.0 · `2026.12.25.27t`)
 
@@ -11,7 +11,26 @@
 - **Nutrition catalog detail & full schema**: `diet.foods.detail` retrieves complete nutrition facts and `dataVersion`, while `diet.records.create` accepts structured `foodSnapshot` and `nutritionDetails` (fiber, sugar, sodium, GI/GL and nutrition source).
 - **Imperial & metric units**: Native support for `weightLbs` / `weightKg` (`weight.records.create`) and `amountOz` / `amountMl` (`water.records.create`) with automatic server-side conversion and validation.
 - **Dynamic bilingual authorization (`EN / 中文`)**: OAuth 2.1 consent and connection management pages automatically adapt to English and Simplified Chinese with an in-page language switcher.
-- **Dynamic manual indicators & catalog self-healing**: `search` returns per-session `dynamicIndicators` and a `catalogVersion` fingerprint. Passing `catalogVersion` on `invoke` returns `409 CATALOG_OUTDATED` whenever schemas or indicators update, letting your assistant refresh via `search` automatically.
+- **Dynamic manual indicators & catalog self-healing**: `search` returns per-session `dynamicIndicators` (canonical `code ↔ displayName` metadata) and a `catalogVersion` fingerprint. Assistants should strictly align indicator names and shorthand aliases (such as `K` → `KET`, `H` → `HI`) to the canonical `code` in `dynamicIndicators`. Passing `catalogVersion` on `invoke` returns `409 CATALOG_OUTDATED` whenever schemas or indicators update, letting your assistant refresh via `search` automatically.
+
+## Core urine indicators & `HI` color logging
+
+| Code | Meaning | Value format / Unit | Notes |
+| --- | --- | --- | --- |
+| `UUNCr` | Protein metabolism (urine urea nitrogen-to-creatinine ratio) | Numeric, unitless | Primary protein metabolism code (legacy `UREA` remains temporarily compatible) |
+| `KET` | Fat burning (urine ketones) | Numeric | Align shorthand `K` → `KET` |
+| `HI` | Hydration (urine color) | `#RRGGBB` hex via `valueText` | Align shorthand `H` → `HI`; e.g. `#FDF4CC` (pale hydrated) or `#C8892A` (darker amber) |
+
+When recording manual indicators via `indicators.manual.create`, provide at least one of `valueNum` (numeric) or `valueText` (text). For `HI` urine color entries, pass the `#RRGGBB` hex string in `valueText` (the same `valueText` field is also returned on trend points):
+
+```json
+{
+  "indicatorCode": "HI",
+  "valueText": "#FDF4CC",
+  "sourceType": "MCP_AGENT",
+  "localDate": "2026-12-28"
+}
+```
 
 ## Connect your assistant
 

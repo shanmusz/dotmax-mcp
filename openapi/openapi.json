@@ -3,7 +3,7 @@
   "info": {
     "title": "DOTMAX Wellness",
     "version": "0.3.0",
-    "description": "DOTMAX MCP Streamable HTTP JSON-RPC gateway (v0.3.0, 27-tool catalog 2026.12.25.27t). Supports search/invoke discovery, diet.foods.detail and full nutritionDetails/foodSnapshot logging, private media.upload returning opaque mediaId, dynamic manual/external indicators (indicators.manual.list/create/delete), imperial units (weightLbs/amountOz), and catalogVersion self-healing (409 CATALOG_OUTDATED)."
+    "description": "DOTMAX MCP Streamable HTTP JSON-RPC gateway (v0.3.0, 27-tool catalog 2026.12.25.27t). Supports search/invoke discovery, core urine indicators UUNCr (protein metabolism, unitless; legacy UREA transitional compatibility), KET (fat burning), and HI (hydration urine color #RRGGBB via valueText), diet.foods.detail and full nutritionDetails/foodSnapshot logging, private media.upload returning opaque mediaId, dynamic manual/external indicators (indicators.manual.list/create/delete aligned to dynamicIndicators code ↔ displayName), imperial units (weightLbs/amountOz), and catalogVersion self-healing (409 CATALOG_OUTDATED)."
   },
   "servers": [
     {
@@ -16,6 +16,143 @@
         "type": "http",
         "scheme": "bearer",
         "description": "The host must obtain user authorization through DOTMAX OAuth 2.1 with PKCE S256."
+      }
+    },
+    "schemas": {
+      "IndicatorsManualCreateArguments": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Input payload for indicators.manual.create. Align indicatorCode strictly to canonical code ↔ displayName entries in dynamicIndicators (map shorthand such as K -> KET, H -> HI; core urine codes: UUNCr [unitless, legacy UREA temporarily compatible], KET, HI). Provide at least one of valueNum or valueText.",
+        "required": [
+          "indicatorCode",
+          "sourceType"
+        ],
+        "anyOf": [
+          {
+            "required": [
+              "valueNum"
+            ]
+          },
+          {
+            "required": [
+              "valueText"
+            ]
+          }
+        ],
+        "properties": {
+          "clientRecordId": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "Optional client idempotency key unique per user."
+          },
+          "indicatorCode": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "Canonical indicator code from dynamicIndicators (e.g., UUNCr, KET, HI, SLEEP_DURATION)."
+          },
+          "valueNum": {
+            "type": "number",
+            "description": "Numeric indicator value. At least one of valueNum or valueText must be provided."
+          },
+          "valueText": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "Text indicator value (e.g., HI urine color hex such as #FDF4CC or #C8892A, or qualitative result). At least one of valueNum or valueText must be provided."
+          },
+          "unit": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "Optional unit of measure; omit for unitless indicators (such as UUNCr) or to use the platform default."
+          },
+          "sourceType": {
+            "type": "string",
+            "enum": [
+              "USER_MANUAL",
+              "MCP_AGENT",
+              "LAB_REPORT",
+              "WEARABLE_IMPORT"
+            ],
+            "description": "Data source for the manual or external indicator record."
+          },
+          "sourceVendor": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "Optional external source vendor or channel label (e.g., RingConn)."
+          },
+          "recordTime": {
+            "type": "string",
+            "description": "Optional local timestamp YYYY-MM-DDTHH:mm:ss (defaults to localDate at 00:00:00 or current UTC)."
+          },
+          "localDate": {
+            "type": "string",
+            "format": "date",
+            "description": "User's local calendar date (YYYY-MM-DD)."
+          },
+          "metaJson": {
+            "type": "string",
+            "maxLength": 4096,
+            "description": "Optional valid JSON string with extended metadata (no personal identifiers)."
+          }
+        }
+      },
+      "HealthUrineTrendsPoint": {
+        "type": "object",
+        "description": "Time-series indicator data point returned by shanmu-biz trend endpoints (TimeSeriesDataPoint).",
+        "properties": {
+          "timestamp": {
+            "type": "string",
+            "description": "Point timestamp (e.g., 2026-12-28 08:30:00 or ISO-8601 UTC timestamp)."
+          },
+          "value": {
+            "type": "number",
+            "nullable": true,
+            "description": "Numeric indicator value; may be null for text-only entries such as HI urine color."
+          },
+          "valueText": {
+            "type": "string",
+            "description": "Optional text indicator value (e.g., urine color hex #FDF4CC / #C8892A or qualitative result); omitted for numeric-only points."
+          },
+          "clientId": {
+            "type": "string",
+            "description": "Optional hardware device identifier for single device readings; omitted for aggregates or manual entries."
+          },
+          "sourceType": {
+            "type": "string",
+            "enum": [
+              "DEVICE_G1",
+              "USER_MANUAL",
+              "MCP_AGENT",
+              "LAB_REPORT",
+              "WEARABLE_IMPORT"
+            ],
+            "description": "Optional data source of this point."
+          },
+          "recordId": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Optional manual/external indicator record primary key; omitted for hardware device points."
+          }
+        }
+      },
+      "HealthUrineTrendsBody": {
+        "type": "object",
+        "additionalProperties": true,
+        "description": "Upstream shanmu-biz trend response envelope (DataApiResult<List<TimeSeriesDataPoint>>).",
+        "properties": {
+          "code": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string",
+            "nullable": true
+          },
+          "result": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HealthUrineTrendsPoint"
+            }
+          }
+        }
       }
     }
   },
@@ -74,7 +211,7 @@
                       "arguments": {
                         "type": "object",
                         "additionalProperties": true,
-                        "description": "For search: accepts query, category, limit; returns matching tools from the 27-tool catalog (2026.12.25.27t, including diet.foods.detail, media.upload, indicators.manual.create/list/delete), dynamicIndicators, indicatorCatalogRefreshing, serverVersion, catalogVersion, and minCatalogVersion. For invoke: requires tool and accepts arguments, intent, and catalogVersion (pass the catalogVersion from the latest search; on 409 CATALOG_OUTDATED, re-run search before retrying). Supported tool highlights: diet.foods.detail ({scope, id}), media.upload ({purpose: diet|journey, contentBase64, filename?}) returning opaque mediaId, indicators.manual.create/list/delete using codes from dynamicIndicators, plus weightLbs/weightKg and amountOz/amountMl.",
+                        "description": "For search: accepts query, category, limit; returns matching tools from the 27-tool catalog (2026.12.25.27t, including diet.foods.detail, media.upload, indicators.manual.create/list/delete), dynamicIndicators (canonical code ↔ displayName; align aliases like K -> KET, H -> HI; core urine codes UUNCr [unitless, legacy UREA compatible], KET, HI), indicatorCatalogRefreshing, serverVersion, catalogVersion, and minCatalogVersion. For invoke: requires tool and accepts arguments, intent, and catalogVersion (pass the catalogVersion from the latest search; on 409 CATALOG_OUTDATED, re-run search before retrying). Supported tool highlights: diet.foods.detail ({scope, id}), media.upload ({purpose: diet|journey, contentBase64, filename?}) returning opaque mediaId, indicators.manual.create/list/delete accepting valueNum or valueText (at least one required; use valueText for HI #RRGGBB urine color), plus weightLbs/weightKg and amountOz/amountMl.",
                         "properties": {
                           "query": {
                             "type": "string",
@@ -94,9 +231,16 @@
                             "description": "Used by invoke: exact tool name returned by search (e.g., diet.foods.detail, media.upload, indicators.manual.create, indicators.manual.list, indicators.manual.delete)."
                           },
                           "arguments": {
-                            "type": "object",
-                            "additionalProperties": true,
-                            "description": "Used by invoke: tool-specific input payload matching the schema returned by search."
+                            "description": "Used by invoke: tool-specific input payload matching the schema returned by search (e.g., IndicatorsManualCreateArguments for indicators.manual.create).",
+                            "anyOf": [
+                              {
+                                "$ref": "#/components/schemas/IndicatorsManualCreateArguments"
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": true
+                              }
+                            ]
                           },
                           "intent": {
                             "type": "string",
@@ -166,7 +310,7 @@
                   }
                 },
                 "indicatorsManualCreate": {
-                  "summary": "Log a manual or external indicator using a code from dynamicIndicators",
+                  "summary": "Log a numeric manual or external indicator using a canonical code from dynamicIndicators",
                   "value": {
                     "jsonrpc": "2.0",
                     "id": "4",
@@ -183,6 +327,28 @@
                           "sourceType": "WEARABLE_IMPORT",
                           "sourceVendor": "RingConn",
                           "localDate": "2026-12-25"
+                        }
+                      }
+                    }
+                  }
+                },
+                "indicatorsManualCreateHiColor": {
+                  "summary": "Log HI hydration urine color (#RRGGBB, e.g. #FDF4CC or #C8892A) via optional valueText",
+                  "value": {
+                    "jsonrpc": "2.0",
+                    "id": "5",
+                    "method": "tools/call",
+                    "params": {
+                      "name": "invoke",
+                      "arguments": {
+                        "tool": "indicators.manual.create",
+                        "catalogVersion": "2026.12.25.27t-<hash>",
+                        "arguments": {
+                          "indicatorCode": "HI",
+                          "valueText": "#FDF4CC",
+                          "sourceType": "MCP_AGENT",
+                          "recordTime": "2026-12-28T08:30:00",
+                          "localDate": "2026-12-28"
                         }
                       }
                     }
@@ -218,13 +384,64 @@
                         },
                         "structuredContent": {
                           "type": "object",
-                          "additionalProperties": true
+                          "additionalProperties": true,
+                          "description": "Structured tool response payload. For invoke calls, includes status, wellnessOnly, optional nextActions, and body (for health.urine.trends, body.result contains HealthUrineTrendsPoint items with optional valueText).",
+                          "properties": {
+                            "status": {
+                              "type": "integer",
+                              "description": "HTTP-like status code (e.g., 200 on success, 409 with CATALOG_OUTDATED when refresh via search is required)."
+                            },
+                            "wellnessOnly": {
+                              "type": "boolean"
+                            },
+                            "body": {
+                              "description": "Upstream payload. For health.urine.trends, matches HealthUrineTrendsBody where each trend point includes optional valueText for text/color entries (such as HI #RRGGBB).",
+                              "anyOf": [
+                                {
+                                  "$ref": "#/components/schemas/HealthUrineTrendsBody"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          }
                         },
                         "content": {
                           "type": "array",
                           "items": {
                             "type": "object",
                             "additionalProperties": true
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "examples": {
+                  "healthUrineTrendsHiColor": {
+                    "summary": "Trend response containing an HI urine color point with valueText",
+                    "value": {
+                      "jsonrpc": "2.0",
+                      "id": "6",
+                      "result": {
+                        "isError": false,
+                        "structuredContent": {
+                          "status": 200,
+                          "wellnessOnly": true,
+                          "body": {
+                            "code": 0,
+                            "message": "success",
+                            "result": [
+                              {
+                                "timestamp": "2026-12-28 08:30:00",
+                                "value": null,
+                                "valueText": "#FDF4CC",
+                                "sourceType": "MCP_AGENT",
+                                "recordId": 9202
+                              }
+                            ]
                           }
                         }
                       }

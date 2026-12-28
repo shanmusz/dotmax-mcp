@@ -2,7 +2,7 @@
 
 [English](README.md) · [DOTMAX 官网](https://dotmax.net) · [管理授权](https://mcp.dotmax.net/oauth/connections)
 
-DOTMAX G1 帮你在家查看蛋白质代谢（`UREA`）、脂肪燃烧（`KET`）和水合状态（`HI`）趋势。连接后，可让助手对照饮食、饮水、体重和手填健康记录查看趋势，或在你确认后写入记录。
+DOTMAX G1 帮你在家查看三大核心尿检趋势：蛋白质代谢（`UUNCr`，尿素氮肌酐比值，无单位；原 `UREA` 暂作过渡兼容）、燃脂状态（`KET`，尿酮体）和水合状态（`HI`，尿液颜色 `#RRGGBB`）。连接后，可让助手对照饮食、饮水、体重和手填健康记录查看趋势，或在你确认后写入记录。
 
 ## 核心能力（v0.3.0 · `2026.12.25.27t`）
 
@@ -11,7 +11,26 @@ DOTMAX G1 帮你在家查看蛋白质代谢（`UREA`）、脂肪燃烧（`KET`�
 - **营养库详情与完整 Schema**：通过 `diet.foods.detail` 获取官方食物营养详情与 `dataVersion`，写入 `diet.records.create` 时支持完整的 `foodSnapshot` 与 `nutritionDetails`（膳食纤维、糖、钠、GI/GL 与来源标注）。
 - **美制与公制单位**：`weight.records.create` 原生支持 `weightLbs` / `weightKg`，`water.records.create` 原生支持 `amountOz` / `amountMl`，由服务端自动换算并校验。
 - **动态多语言授权页（EN / 中文）**：OAuth 2.1 授权与连接管理页面自动适配中英文，并支持页内实时切换。
-- **动态开放指标与版本自愈**：`search` 返回当前会话可用的 `dynamicIndicators` 与 `catalogVersion` 指纹；`invoke` 携带 `catalogVersion` 时，如遇服务端工具或指标目录更新会返回 `409 CATALOG_OUTDATED`，助手将自动重拉 `search` 完成刷新。
+- **动态开放指标与版本自愈**：`search` 返回当前会话可用的 `dynamicIndicators`（含标准 `code ↔ displayName` 映射）与 `catalogVersion` 指纹；助手应严格对齐 `dynamicIndicators` 中的标准 `code`（例如简称 `K=KET`、`H=HI` 均应映射至标准 `code`）。`invoke` 携带 `catalogVersion` 时，如遇服务端工具或指标目录更新会返回 `409 CATALOG_OUTDATED`，助手将自动重拉 `search` 完成刷新。
+
+## 核心尿检指标与 `HI` 尿液颜色录入
+
+| 指标编码 | 含义 | 数值 / 单位 | 说明 |
+| --- | --- | --- | --- |
+| `UUNCr` | 蛋白质代谢（尿素氮肌酐比值） | 数值型，无单位 | 蛋白质代谢主编码（原 `UREA` 过渡兼容） |
+| `KET` | 燃脂状态（尿酮体） | 数值型 | 简称 `K` 应映射至 `KET` |
+| `HI` | 水合状态（尿液颜色） | 文本型 `#RRGGBB`（`valueText`） | 简称 `H` 应映射至 `HI`，如浅黄 `#FDF4CC`、偏深琥珀 `#C8892A` |
+
+调用 `indicators.manual.create` 录入指标时，`valueNum`（数值型）与 `valueText`（文本型）至少填写一项；录入 `HI` 尿液颜色请使用 `valueText` 传入 `#RRGGBB` 色值（趋势查询接口也会在对应点位返回 `valueText`）：
+
+```json
+{
+  "indicatorCode": "HI",
+  "valueText": "#FDF4CC",
+  "sourceType": "MCP_AGENT",
+  "localDate": "2026-12-28"
+}
+```
 
 ## 选择客户端
 

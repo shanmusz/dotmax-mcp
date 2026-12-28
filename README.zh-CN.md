@@ -4,9 +4,11 @@
 
 DOTMAX G1 帮你在家查看三大核心尿检趋势：蛋白质代谢（`UUNCr`，尿素氮肌酐比值，无单位；原 `UREA` 暂作过渡兼容）、燃脂状态（`KET`，尿酮体）和水合状态（`HI`，尿液颜色 `#RRGGBB`）。连接后，可让助手对照饮食、饮水、体重和手填健康记录查看趋势，或在你确认后写入记录。
 
-## 核心能力（v0.4.0 · `2026.12.25.27t`）
+## 核心能力（v0.5.0 · `2026.12.28.28t`）
 
-- **27 项健康工具**：通过 `search` 发现、`invoke` 执行，覆盖 G1 每日摘要/尿检快照/趋势/周月报/目标、食物营养库搜索与详情、饮食/饮水/体重/用药/心情记录、设备状态、手填与外部指标（`indicators.manual.*`）以及隐私照片上传（`media.upload`）。
+- **已有饮食记录的照片**。使用 `diet.records.update` 传入记录 `id` 和上传后的 `mediaIds`，默认追加，明确指定后可替换或清空。需要 `health:read` 和 `logs:write` 权限。
+- **尿检趋势**。`health.urine.trends` 支持本地日期、可选时区 `timeZone` 和日、周、月、季度、年查询。默认包含全部来源。
+- **28 项健康工具**：通过 `search` 发现、`invoke` 执行，覆盖 G1 每日摘要/尿检快照/趋势/周月报/目标、食物营养库搜索与详情、饮食/饮水/体重/用药/心情记录、设备状态、手填与外部指标（`indicators.manual.*`）以及隐私照片上传（`media.upload`）。
 - **安全图片中转（`media.upload`）**：私密上传饮食或体重记录照片（支持 JPEG/PNG/WebP，最大 5 MiB），仅返回不透明的 `mediaId`，不暴露任何对象存储路径或凭证。
 - **营养库详情与完整 Schema**：通过 `diet.foods.detail` 获取官方食物营养详情与 `dataVersion`，写入 `diet.records.create` 时支持完整的 `foodSnapshot` 与 `nutritionDetails`（膳食纤维、糖、钠、GI/GL 与来源标注）。
 - **美制与公制单位**：`weight.records.create` 原生支持 `weightLbs` / `weightKg`，`water.records.create` 原生支持 `amountOz` / `amountMl`，由服务端自动换算并校验。

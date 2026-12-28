@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "DOTMAX Wellness",
-    "version": "0.4.0",
-    "description": "DOTMAX MCP Streamable HTTP JSON-RPC gateway (v0.4.0, 27-tool catalog 2026.12.25.27t). Supports search/invoke discovery, core urine indicators UUNCr (protein metabolism, unitless; legacy UREA transitional compatibility), KET (fat burning), and HI (hydration urine color #RRGGBB via valueText), diet.foods.detail and full nutritionDetails/foodSnapshot logging, private media.upload returning opaque mediaId, dynamic manual/external indicators (indicators.manual.list/create/delete aligned to dynamicIndicators code ↔ displayName), imperial units (weightLbs/amountOz), and catalogVersion self-healing (409 CATALOG_OUTDATED)."
+    "version": "0.5.0",
+    "description": "DOTMAX MCP Streamable HTTP JSON-RPC gateway (v0.5.0, 28-tool catalog 2026.12.28.28t). Supports search/invoke discovery, timeZone-aware health.urine.trends and diet.records.update for existing meal photos, core urine indicators UUNCr (protein metabolism, unitless; legacy UREA transitional compatibility), KET (fat burning), and HI (hydration urine color #RRGGBB via valueText), diet.foods.detail and full nutritionDetails/foodSnapshot logging, private media.upload returning opaque mediaId, dynamic manual/external indicators (indicators.manual.list/create/delete aligned to dynamicIndicators code ↔ displayName), imperial units (weightLbs/amountOz), and catalogVersion self-healing (409 CATALOG_OUTDATED)."
   },
   "servers": [
     {
@@ -211,7 +211,7 @@
                       "arguments": {
                         "type": "object",
                         "additionalProperties": true,
-                        "description": "For search: accepts query, category, limit; returns matching tools from the 27-tool catalog (2026.12.25.27t, including diet.foods.detail, media.upload, indicators.manual.create/list/delete), dynamicIndicators (canonical code ↔ displayName; align aliases like K -> KET, H -> HI; core urine codes UUNCr [unitless, legacy UREA compatible], KET, HI), indicatorCatalogRefreshing, serverVersion, catalogVersion, and minCatalogVersion. For invoke: requires tool and accepts arguments, intent, and catalogVersion (pass the catalogVersion from the latest search; on 409 CATALOG_OUTDATED, re-run search before retrying). Supported tool highlights: diet.foods.detail ({scope, id}), media.upload ({purpose: diet|journey, contentBase64, filename?}) returning opaque mediaId, indicators.manual.create/list/delete accepting valueNum or valueText (at least one required; use valueText for HI #RRGGBB urine color), plus weightLbs/weightKg and amountOz/amountMl.",
+                        "description": "For search: accepts query, category, limit; returns matching tools from the 28-tool catalog (2026.12.28.28t, including diet.foods.detail, media.upload, indicators.manual.create/list/delete), dynamicIndicators (canonical code ↔ displayName; align aliases like K -> KET, H -> HI; core urine codes UUNCr [unitless, legacy UREA compatible], KET, HI), indicatorCatalogRefreshing, serverVersion, catalogVersion, and minCatalogVersion. For invoke: requires tool and accepts arguments, intent, and catalogVersion (pass the catalogVersion from the latest search; on 409 CATALOG_OUTDATED, re-run search before retrying). Supported tool highlights: health.urine.trends ({code, period, date, timeZone?, sourceTypes?}) defaults to all sources. diet.records.update ({id, mediaIds, photoMode?}) requires health:read and logs:write. Append by default, replace all with replace, or clear with clear and an empty array. Other tools: diet.foods.detail ({scope, id}), media.upload ({purpose: diet|journey, contentBase64, filename?}) returning opaque mediaId, indicators.manual.create/list/delete accepting valueNum or valueText (at least one required; use valueText for HI #RRGGBB urine color), plus weightLbs/weightKg and amountOz/amountMl.",
                         "properties": {
                           "query": {
                             "type": "string",
@@ -280,7 +280,7 @@
                       "name": "invoke",
                       "arguments": {
                         "tool": "diet.foods.detail",
-                        "catalogVersion": "2026.12.25.27t-<hash>",
+                        "catalogVersion": "2026.12.28.28t-<hash>",
                         "arguments": {
                           "scope": "PLATFORM",
                           "id": "1001"
@@ -299,7 +299,7 @@
                       "name": "invoke",
                       "arguments": {
                         "tool": "media.upload",
-                        "catalogVersion": "2026.12.25.27t-<hash>",
+                        "catalogVersion": "2026.12.28.28t-<hash>",
                         "arguments": {
                           "purpose": "diet",
                           "contentBase64": "<base64-encoded-jpeg-png-or-webp>",
@@ -319,7 +319,7 @@
                       "name": "invoke",
                       "arguments": {
                         "tool": "indicators.manual.create",
-                        "catalogVersion": "2026.12.25.27t-<hash>",
+                        "catalogVersion": "2026.12.28.28t-<hash>",
                         "arguments": {
                           "indicatorCode": "SLEEP_DURATION",
                           "valueNum": 7.5,
@@ -342,7 +342,7 @@
                       "name": "invoke",
                       "arguments": {
                         "tool": "indicators.manual.create",
-                        "catalogVersion": "2026.12.25.27t-<hash>",
+                        "catalogVersion": "2026.12.28.28t-<hash>",
                         "arguments": {
                           "indicatorCode": "HI",
                           "valueText": "#FDF4CC",

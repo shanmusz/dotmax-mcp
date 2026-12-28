@@ -4,9 +4,11 @@
 
 [DOTMAX G1](https://dotmax.net) mounts on the toilet rim and tracks three core urine wellness indicators at home: protein metabolism (`UUNCr`, urine urea nitrogen-to-creatinine ratio, unitless; legacy `UREA` remains temporarily compatible), fat burning (`KET`, urine ketones), and hydration (`HI`, urine color in `#RRGGBB` hex). Connect your assistant to review these trends alongside food, water, weight and manual wellness logs, record an entry you approve, or check your device status.
 
-## What's included (v0.4.0 · `2026.12.25.27t`)
+## What's included (v0.5.0 · `2026.12.28.28t`)
 
-- **27 wellness tools** via `search` and `invoke`: G1 daily summaries, urine snapshots, trends, reports and goals; diet catalog search/detail and meal logs; water, weight, medication and mood logs; connected device status; manual & external indicators (`indicators.manual.*`); and private photo uploads (`media.upload`).
+- **Existing meal photos**. Use `diet.records.update` with the record `id` and uploaded `mediaIds`. Append is the default. Replace and clear require an explicit request. Both `health:read` and `logs:write` are required.
+- **Urine trends**. `health.urine.trends` accepts a local date, an optional `timeZone` and day, week, month, quarter or year. All sources are included unless filtered.
+- **28 wellness tools** via `search` and `invoke`: G1 daily summaries, urine snapshots, trends, reports and goals; diet catalog search/detail and meal logs; water, weight, medication and mood logs; connected device status; manual & external indicators (`indicators.manual.*`); and private photo uploads (`media.upload`).
 - **Secure photo relay (`media.upload`)**: Privately uploads meal or weight journey photos (JPEG, PNG or WebP, up to 5 MiB) and returns only an opaque `mediaId`—never exposing storage paths, bucket names or credentials.
 - **Nutrition catalog detail & full schema**: `diet.foods.detail` retrieves complete nutrition facts and `dataVersion`, while `diet.records.create` accepts structured `foodSnapshot` and `nutritionDetails` (fiber, sugar, sodium, GI/GL and nutrition source).
 - **Imperial & metric units**: Native support for `weightLbs` / `weightKg` (`weight.records.create`) and `amountOz` / `amountMl` (`water.records.create`) with automatic server-side conversion and validation.

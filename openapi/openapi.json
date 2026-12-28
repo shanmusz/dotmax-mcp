@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "DOTMAX Wellness",
-    "version": "0.3.0",
-    "description": "DOTMAX MCP Streamable HTTP JSON-RPC gateway (v0.3.0, 27-tool catalog 2026.12.25.27t). Supports search/invoke discovery, core urine indicators UUNCr (protein metabolism, unitless; legacy UREA transitional compatibility), KET (fat burning), and HI (hydration urine color #RRGGBB via valueText), diet.foods.detail and full nutritionDetails/foodSnapshot logging, private media.upload returning opaque mediaId, dynamic manual/external indicators (indicators.manual.list/create/delete aligned to dynamicIndicators code ↔ displayName), imperial units (weightLbs/amountOz), and catalogVersion self-healing (409 CATALOG_OUTDATED)."
+    "version": "0.4.0",
+    "description": "DOTMAX MCP Streamable HTTP JSON-RPC gateway (v0.4.0, 27-tool catalog 2026.12.25.27t). Supports search/invoke discovery, core urine indicators UUNCr (protein metabolism, unitless; legacy UREA transitional compatibility), KET (fat burning), and HI (hydration urine color #RRGGBB via valueText), diet.foods.detail and full nutritionDetails/foodSnapshot logging, private media.upload returning opaque mediaId, dynamic manual/external indicators (indicators.manual.list/create/delete aligned to dynamicIndicators code ↔ displayName), imperial units (weightLbs/amountOz), and catalogVersion self-healing (409 CATALOG_OUTDATED)."
   },
   "servers": [
     {

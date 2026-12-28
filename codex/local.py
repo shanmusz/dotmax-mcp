@@ -19,9 +19,17 @@ inbox.mkdir(exist_ok=True)
 binary = root / "dotmax-mcp"
 settings = root / "settings.json"
 if args.source:
-    subprocess.run(["go", "build", "-trimpath", "-ldflags",
-                    "-X dotmax/mcp/internal/server.ServerVersion=0.4.0",
-                    "-o", binary, "./cmd/dotmax-mcp"],
+    build = ["go", "build", "-trimpath"]
+    if (args.source / "internal/server/VERSION").is_file():
+        revision = subprocess.run(["git", "rev-parse", "HEAD"], cwd=args.source,
+                                  capture_output=True, text=True)
+        if revision.returncode == 0:
+            build += ["-ldflags", "-X dotmax/mcp/internal/server.GitSHA=" + revision.stdout.strip()]
+    else:
+        # Older source trees predate the embedded VERSION file.
+        version = json.loads((root.parent / ".claude-plugin/plugin.json").read_text())["version"]
+        build += ["-ldflags", "-X dotmax/mcp/internal/server.ServerVersion=" + version]
+    subprocess.run(build + ["-o", binary, "./cmd/dotmax-mcp"],
                    cwd=args.source, check=True)
 if args.config:
     config = json.loads(args.config.read_text())

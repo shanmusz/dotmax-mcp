@@ -52,3 +52,15 @@ DOTMAX G1 帮你在家查看三大核心尿检趋势：蛋白质代谢（`UUNCr`
 DOTMAX 仅供日常健康管理，趋势信息不能用于诊断、治疗、预防疾病或调整用药。医疗问题请咨询专业医务人员。
 
 [隐私政策](https://dotmax.net/info/privacy/) · [MIT 许可](LICENSE)
+
+### Codex 本地直传
+
+本地模式需要 Python 3、Go 1.23+、支持 `-local-photos` 的 DOTMAX Go 源码和对应环境的 App 配置。首次在插件目录运行以下命令，路径指向本地的源码和配置文件。
+
+```sh
+python3 codex/local.py --source /path/to/mcp-server --config /path/to/production.local.json
+```
+
+配置读取 `DOTMAX_AUTH_URL`、`DOTMAX_API_URL`、`DOTMAX_CLIENT_ID` 和 `DOTMAX_TENANT_ID`。后续用 `python3 codex/local.py` 启动。另开终端执行 `codex mcp add dotmax-local --url http://127.0.0.1:18734/mcp` 并完成本地 OAuth 登录。
+
+将选定的图片放入 `.local-dotmax/photos/`。在 dotmax-local 中调用 `media.upload`，例如 `{"purpose":"diet","filePath":"breakfast.jpg"}`。本机通过 Auth 获取临时签名并直接上传至 OSS，单张上限 5 MiB。使用同一运行实例返回的 mediaId 关联饮食或体重记录，重启会清除未绑定的 mediaId。仅将授权上传的文件放入该目录，本机持有写入授权的客户端可按文件名读取并上传其中的图片。

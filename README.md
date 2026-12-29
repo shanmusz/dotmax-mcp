@@ -2,18 +2,21 @@
 
 [简体中文](README.zh-CN.md) · [DOTMAX G1](https://dotmax.net) · [Manage connections](https://mcp.dotmax.net/oauth/connections)
 
-[DOTMAX G1](https://dotmax.net) mounts on the toilet rim and tracks three core urine wellness indicators at home: protein metabolism (`UUNCr`, urine urea nitrogen-to-creatinine ratio, unitless; legacy `UREA` remains temporarily compatible), fat burning (`KET`, urine ketones), and hydration (`HI`, urine color in `#RRGGBB` hex). Connect your assistant to review these trends alongside food, water, weight and manual wellness logs, record an entry you approve, or check your device status.
+[DOTMAX G1](https://dotmax.net) mounts on the toilet rim and tracks protein metabolism (`UUNCr` / legacy `UREA`), fat burning (`KET`) and hydration (`HI`) trends at home. Connect your assistant to review these trends alongside food, water, weight and manual wellness logs, record an entry you approve, or check your device status.
 
-## What's included (v0.5.0 · `2026.12.28.28t`)
+## What's included (v0.8.0 · `2026.12.29.34t`)
 
+- Read measurements with `health.profile.get` (health:read). Only with explicit user confirmation and `health:manage`, use `health.profile.update` for changed numeric heightCm, weightKg or waistCm, `health.goals.upsert` for an effective date range, `medication.plans.create` for an existing confirmed plan, or `diet.foods.custom.create` for a private food. Verify goals with `health.goals.get` using date. Reuse the same clientRecordId on plan retries. Never infer a category or dose. Search before retrying a custom food creation because it has no idempotency key.
+
+- **Medication days**. Use `medication.logs.summary` with `health:read` and an inclusive date range of up to 367 days. It returns the number of unique taken days and the earliest taken date in that range.
 - **Existing meal photos**. Use `diet.records.update` with the record `id` and uploaded `mediaIds`. Append is the default. Replace and clear require an explicit request. Both `health:read` and `logs:write` are required.
 - **Urine trends**. `health.urine.trends` accepts a local date, an optional `timeZone` and day, week, month, quarter or year. All sources are included unless filtered.
-- **28 wellness tools** via `search` and `invoke`: G1 daily summaries, urine snapshots, trends, reports and goals; diet catalog search/detail and meal logs; water, weight, medication and mood logs; connected device status; manual & external indicators (`indicators.manual.*`); and private photo uploads (`media.upload`).
+- **34 wellness tools** via `search` and `invoke`: G1 daily summaries, urine snapshots, trends, reports and goals; diet catalog search/detail and meal logs; water, weight, medication and mood logs; connected device status; manual & external indicators (`indicators.manual.*`); and private photo uploads (`media.upload`).
 - **Secure photo relay (`media.upload`)**: Privately uploads meal or weight journey photos (JPEG, PNG or WebP, up to 5 MiB) and returns only an opaque `mediaId`—never exposing storage paths, bucket names or credentials.
 - **Nutrition catalog detail & full schema**: `diet.foods.detail` retrieves complete nutrition facts and `dataVersion`, while `diet.records.create` accepts structured `foodSnapshot` and `nutritionDetails` (fiber, sugar, sodium, GI/GL and nutrition source).
 - **Imperial & metric units**: Native support for `weightLbs` / `weightKg` (`weight.records.create`) and `amountOz` / `amountMl` (`water.records.create`) with automatic server-side conversion and validation.
 - **Dynamic bilingual authorization (`EN / 中文`)**: OAuth 2.1 consent and connection management pages automatically adapt to English and Simplified Chinese with an in-page language switcher.
-- **Dynamic manual indicators & catalog self-healing**: `search` returns per-session `dynamicIndicators` (canonical `code ↔ displayName` metadata) and a `catalogVersion` fingerprint. Assistants should strictly align indicator names and shorthand aliases (such as `K` → `KET`, `H` → `HI`) to the canonical `code` in `dynamicIndicators`. Passing `catalogVersion` on `invoke` returns `409 CATALOG_OUTDATED` whenever schemas or indicators update, letting your assistant refresh via `search` automatically.
+- **Dynamic manual indicators & catalog self-healing**: `search` returns per-session `dynamicIndicators` and a `catalogVersion` fingerprint. Passing `catalogVersion` on `invoke` returns `409 CATALOG_OUTDATED` whenever schemas or indicators update, letting your assistant refresh via `search` automatically.
 
 ## Core urine indicators & `HI` color logging
 
@@ -57,6 +60,7 @@ Sign in on the DOTMAX authorization page (supports **EN / 中文**). OAuth 2.1 u
 | Permission | Access |
 | --- | --- |
 | `health:read` | Read wellness trends, nutrition catalog and logs |
+| `health:manage` | Edit measurements and goals, create plans and custom foods |
 | `logs:write` | Create, update or delete supported records and upload photos |
 | `device:read` | View linked devices and their status |
 

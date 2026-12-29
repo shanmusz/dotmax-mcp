@@ -2,18 +2,21 @@
 
 [English](README.md) · [DOTMAX 官网](https://dotmax.net) · [管理授权](https://mcp.dotmax.net/oauth/connections)
 
-DOTMAX G1 帮你在家查看三大核心尿检趋势：蛋白质代谢（`UUNCr`，尿素氮肌酐比值，无单位；原 `UREA` 暂作过渡兼容）、燃脂状态（`KET`，尿酮体）和水合状态（`HI`，尿液颜色 `#RRGGBB`）。连接后，可让助手对照饮食、饮水、体重和手填健康记录查看趋势，或在你确认后写入记录。
+DOTMAX G1 帮你在家查看蛋白质代谢（`UUNCr`，过渡期兼容 `UREA`）、脂肪燃烧（`KET`）和水合状态（`HI`）趋势。连接后，可让助手对照饮食、饮水、体重和手填健康记录查看趋势，或在你确认后写入记录。
 
-## 核心能力（v0.5.0 · `2026.12.28.28t`）
+## 核心能力（v0.8.0 · `2026.12.29.34t`）
 
+- 用 `health.profile.get` 读取身高、档案体重和腰围。用户确认并授予 `health:manage` 后，可用 `health.profile.update` 仅提交变更的体测值，用 `health.goals.upsert` 设置指定日期范围的目标，用 `medication.plans.create` 记录已有计划，用 `diet.foods.custom.create` 新增私人食物。计划重试需复用 clientRecordId，私人食物重试前先搜索查重。
+
+- **用药天数**。使用 `health:read` 调用 `medication.logs.summary`，传入包含首尾、最多 367 天的区间，返回已用药天数和窗口内最早的已用药日期。
 - **已有饮食记录的照片**。使用 `diet.records.update` 传入记录 `id` 和上传后的 `mediaIds`，默认追加，明确指定后可替换或清空。需要 `health:read` 和 `logs:write` 权限。
 - **尿检趋势**。`health.urine.trends` 支持本地日期、可选时区 `timeZone` 和日、周、月、季度、年查询。默认包含全部来源。
-- **28 项健康工具**：通过 `search` 发现、`invoke` 执行，覆盖 G1 每日摘要/尿检快照/趋势/周月报/目标、食物营养库搜索与详情、饮食/饮水/体重/用药/心情记录、设备状态、手填与外部指标（`indicators.manual.*`）以及隐私照片上传（`media.upload`）。
+- **34 项健康工具**：通过 `search` 发现、`invoke` 执行，覆盖 G1 每日摘要/尿检快照/趋势/周月报/目标、食物营养库搜索与详情、饮食/饮水/体重/用药/心情记录、设备状态、手填与外部指标（`indicators.manual.*`）以及隐私照片上传（`media.upload`）。
 - **安全图片中转（`media.upload`）**：私密上传饮食或体重记录照片（支持 JPEG/PNG/WebP，最大 5 MiB），仅返回不透明的 `mediaId`，不暴露任何对象存储路径或凭证。
 - **营养库详情与完整 Schema**：通过 `diet.foods.detail` 获取官方食物营养详情与 `dataVersion`，写入 `diet.records.create` 时支持完整的 `foodSnapshot` 与 `nutritionDetails`（膳食纤维、糖、钠、GI/GL 与来源标注）。
 - **美制与公制单位**：`weight.records.create` 原生支持 `weightLbs` / `weightKg`，`water.records.create` 原生支持 `amountOz` / `amountMl`，由服务端自动换算并校验。
 - **动态多语言授权页（EN / 中文）**：OAuth 2.1 授权与连接管理页面自动适配中英文，并支持页内实时切换。
-- **动态开放指标与版本自愈**：`search` 返回当前会话可用的 `dynamicIndicators`（含标准 `code ↔ displayName` 映射）与 `catalogVersion` 指纹；助手应严格对齐 `dynamicIndicators` 中的标准 `code`（例如简称 `K=KET`、`H=HI` 均应映射至标准 `code`）。`invoke` 携带 `catalogVersion` 时，如遇服务端工具或指标目录更新会返回 `409 CATALOG_OUTDATED`，助手将自动重拉 `search` 完成刷新。
+- **动态开放指标与版本自愈**：`search` 返回当前会话可用的 `dynamicIndicators` 与 `catalogVersion` 指纹；`invoke` 携带 `catalogVersion` 时，如遇服务端工具或指标目录更新会返回 `409 CATALOG_OUTDATED`，助手将自动重拉 `search` 完成刷新。
 
 ## 核心尿检指标与 `HI` 尿液颜色录入
 
@@ -47,7 +50,7 @@ DOTMAX G1 帮你在家查看三大核心尿检趋势：蛋白质代谢（`UUNCr`
 
 ## 授权与试用
 
-在 DOTMAX 授权页（支持 **EN / 中文** 切换）核对客户端名称，按需勾选读取健康记录（`health:read`）、写入/删除记录与上传照片（`logs:write`）、读取设备状态（`device:read`）。授权采用 PKCE S256。助手能接收已授权的查询结果，请先了解客户端的数据处理方式。可随时[撤销连接](https://mcp.dotmax.net/oauth/connections)。
+在 DOTMAX 授权页（支持 **EN / 中文** 切换）核对客户端名称，按需勾选读取健康记录（`health:read`）、写入/删除记录与上传照片（`logs:write`）、管理档案与目标及新增计划和私人食物（`health:manage`）、读取设备状态（`device:read`）。授权采用 PKCE S256。助手能接收已授权的查询结果，请先了解客户端的数据处理方式。可随时[撤销连接](https://mcp.dotmax.net/oauth/connections)。
 
 试着问「请对照过去七天的饮水记录，展示我的水合状态趋势，标出缺少记录的日期。」助手通过 `search` 查找工具与 `dynamicIndicators`，通过 `invoke` 执行操作。修改记录前请确认具体内容。
 

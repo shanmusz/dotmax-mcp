@@ -4,7 +4,7 @@ import argparse
 import base64
 from collections import Counter
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 import json
 import os
@@ -234,6 +234,71 @@ def check_input_schema(tool, schema, contract):
         check_input_schema(f"{tool}.{field}", prop, nested)
 
 
+def valid_calendar_date(value):
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        return False
+    # Go's time.DateOnly supports year zero, a leap year in the Gregorian calendar.
+    date.fromisoformat("2000" + value[4:] if value.startswith("0000") else value)
+    return True
+
+
+def valid_clock(value):
+    # contracts.go accepts local clock times, a space separator, and RFC3339 offsets.
+    parts = re.fullmatch(
+        r"([0-9]{4}-[0-9]{2}-[0-9]{2})[T ]([0-9]{2}:[0-9]{2}:[0-9]{2})"
+        r"(?:[.,][0-9]+)?(?:Z|([+-][0-9]{2}):([0-9]{2}))?", value)
+    if not parts or not valid_calendar_date(parts[1]):
+        return False
+    datetime.strptime(parts[2], "%H:%M:%S")
+    return parts[3] is None or (abs(int(parts[3])) <= 23 and int(parts[4]) <= 59)
+
+
+def valid_email(value):
+    atom = r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+"
+    label = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    return re.fullmatch(rf"{atom}(?:\.{atom})*@{label}(?:\.{label})*", value) is not None
+
+
+def valid_uri(value, require_host=False):
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9+.-]*:[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+", value):
+        return False
+    if re.search(r"%(?![0-9A-Fa-f]{2})", value):
+        return False
+    parsed = urlsplit(value)
+    if require_host or parsed.netloc or parsed.scheme in {"http", "https", "ftp"}:
+        return bool(parsed.hostname) and (parsed.port is None or parsed.port > 0)
+    return bool(parsed.path)
+
+
+STRING_FORMATS = {
+    "date": valid_calendar_date, "date-time": valid_clock, "email": valid_email,
+    "uri": valid_uri, "url": lambda value: valid_uri(value, require_host=True),
+    "uuid": lambda value: re.fullmatch(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}",
+                                       value) is not None,
+}
+
+
+def string_error(schema, value, path):
+    if "format" in schema:
+        name = schema["format"]
+        if not isinstance(name, str) or name not in STRING_FORMATS:
+            raise SeedError(f"{path}: unsupported format")
+        try:
+            valid = STRING_FORMATS[name](value)
+        except ValueError:
+            valid = False
+        if not valid:
+            return f"{path}: format {name}"
+    if "pattern" in schema:
+        try:
+            matches = re.search(schema["pattern"], value, re.ASCII)
+        except (re.error, TypeError, OverflowError) as exc:
+            raise SeedError(f"{path}: invalid pattern") from exc
+        if matches is None:
+            return f"{path}: pattern"
+    return None
+
+
 def schema_error(schema, value, path="$"):
     """Return the first violation without including argument values in errors."""
     if schema is False:
@@ -261,6 +326,9 @@ def schema_error(schema, value, path="$"):
             return f"{path}: {lower}"
         if upper in schema and len(value) > schema[upper]:
             return f"{path}: {upper}"
+    if isinstance(value, str):
+        if error := string_error(schema, value, path):
+            return error
     if type(value) in (int, float):
         number = Decimal(str(value))
         if not number.is_finite():
@@ -407,7 +475,11 @@ class Mcp:
 
     def validate_write(self, tool, arguments):
         for source, schemas in (("local", self.local_schemas), ("gateway", self.schemas)):
-            if error := schema_error(schemas[tool], arguments):
+            try:
+                error = schema_error(schemas[tool], arguments)
+            except SeedError as exc:
+                error = str(exc)
+            if error:
                 raise SeedError(f"{tool} rejected by {source} inputSchema at {error}")
 
     def preflight(self, samples):

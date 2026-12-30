@@ -128,6 +128,13 @@ class PortfolioTest(unittest.TestCase):
     def test_full_write_preflight_rejects_incompatible_gateway_before_first_write(self):
         seed = emma.build_seed(self.portfolio, emma.ANCHOR)
         cases = (
+            ("indicators.manual.create", ("properties", "valueText"), {"format": "date"}, "format date"),
+            ("indicators.manual.create", ("properties", "valueText"),
+             {"format": "date-time"}, "format date-time"),
+            ("indicators.manual.create", ("properties", "valueText"),
+             {"format": "unrecognized"}, "unsupported format"),
+            ("indicators.manual.create", ("properties", "valueText"), {"pattern": "^blue$"}, "pattern"),
+            ("indicators.manual.create", ("properties", "valueText"), {"pattern": "["}, "invalid pattern"),
             ("health.profile.update", ("properties", "heightCm"), {"type": "string"}, "type"),
             ("water.records.create", ("properties", "amountMl"), {"maximum": 100}, "maximum"),
             ("water.records.create", ("properties", "amountMl"), {"minimum": 3000}, "minimum"),
@@ -155,10 +162,42 @@ class PortfolioTest(unittest.TestCase):
                                   {"customFoods": []} if invoked == "diet.foods.search"
                                   else {"records": []} if invoked in {"indicators.manual.list", "water.records.list"}
                                   else [])
-                with self.assertRaisesRegex(emma.SeedError, "gateway inputSchema"):
+                expected = "gateway inputSchema"
+                if tool == "indicators.manual.create":
+                    expected += rf" at \$\.valueText: {label}"
+                with self.assertRaisesRegex(emma.SeedError, expected):
                     emma.import_seed(mcp, seed)
                 self.assertTrue(mcp.invoke.call_args_list)
                 self.assertFalse(any(call.args[0] in mcp.local_schemas for call in mcp.invoke.call_args_list))
+
+    def test_preflight_accepts_all_portfolio_indicator_dates_clocks_and_hex_colors(self):
+        seed = emma.build_seed(self.portfolio, emma.ANCHOR)
+        mcp = emma.Mcp("https://gateway.invalid/mcp", "test-token")
+        mcp.schemas = deepcopy(mcp.local_schemas)
+        tool = "indicators.manual.create"
+        props = mcp.schemas[tool]["properties"]
+        props["recordTime"]["format"] = "date-time"
+        props["valueText"]["pattern"] = "^#[0-9A-F]{6}$"
+        samples = [(tool, row) for row in seed.records["indicators"]]
+        mcp.preflight(samples)
+        self.assertEqual(mcp.write_samples, samples)
+
+    def test_known_string_formats_validate_content(self):
+        examples = (
+            ("date", "2028-02-29", "2026-02-29"),
+            ("date-time", "2026-11-01 08:23:00", "2026-11-01T25:23:00"),
+            ("date-time", "2026-11-01T08:23:00.123-08:00", "2026-11-01"),
+            ("email", "seed+tag@example.test", "seed example.test"),
+            ("uri", "urn:example:emma", "relative/path"),
+            ("url", "https://example.test/path", "https:///path"),
+            ("uuid", "550e8400-e29b-41d4-a716-446655440000", "not-a-uuid"),
+        )
+        for name, valid, invalid in examples:
+            with self.subTest(name=name, valid=valid):
+                schema = {"type": "string", "format": name}
+                self.assertIsNone(emma.schema_error(schema, valid))
+                self.assertEqual(emma.schema_error(schema, invalid), f"$: format {name}")
+        self.assertIsNone(emma.schema_error({"pattern": "F1E2"}, "#F1E2A2"))
 
     def test_boolean_is_rejected_as_integer_in_local_write_preflight(self):
         seed = emma.build_seed(self.portfolio, emma.ANCHOR)

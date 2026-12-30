@@ -70,7 +70,8 @@ class Seed:
     def medication_plan(self):
         return {"clientRecordId": "emma-plan", "medicationName": MEDICATION,
                 "medicationCategory": "GLP1", "startDate": str(self.start), "doseAmount": 5,
-                "doseUnit": "MG", "route": "SUBCUTANEOUS", "frequencyType": "WEEKLY"}
+                "doseUnit": "MG", "route": "SUBCUTANEOUS", "frequencyType": "WEEKLY",
+                "frequencyConfig": {"weekday": "周日"}}
 
     def goal_requests(self):
         return [{"goalType": goal, "targetValue": value, "effectiveFrom": str(self.start)}
@@ -746,6 +747,9 @@ def reconcile_plan(seed, plans):
         else:
             differences.extend(f"activeVersion.{field}" for field in ("doseUnit", "route", "frequencyType")
                                if version.get(field) != expected[field])
+            frequency = version.get("frequencyConfig")
+            if not isinstance(frequency, dict) or frequency.get("weekday") != expected["frequencyConfig"]["weekday"]:
+                differences.append("activeVersion.frequencyConfig.weekday")
             if version.get("effectiveDate") != expected["startDate"]:
                 differences.append("activeVersion.effectiveDate")
             if not exact_number(version.get("doseAmount"), expected["doseAmount"]):

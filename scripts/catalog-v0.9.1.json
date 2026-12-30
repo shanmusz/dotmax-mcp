@@ -46,7 +46,7 @@
   "inputContracts": {
     "health.profile.update": {"fields": ["heightCm", "weightKg"]},
     "health.goals.upsert": {"fields": ["goalType", "targetValue", "effectiveFrom"], "enums": {"goalType": ["WATER_ML", "PROTEIN_G", "WEIGHT_KG"]}},
-    "medication.plans.create": {"fields": ["clientRecordId", "medicationName", "medicationCategory", "startDate", "doseAmount", "doseUnit", "route", "frequencyType"], "enums": {"medicationCategory": ["GLP1"], "doseUnit": ["MG"], "route": ["SUBCUTANEOUS"], "frequencyType": ["WEEKLY"]}},
+    "medication.plans.create": {"fields": ["clientRecordId", "medicationName", "medicationCategory", "startDate", "doseAmount", "doseUnit", "route", "frequencyType", "frequencyConfig"], "enums": {"medicationCategory": ["GLP1"], "doseUnit": ["MG"], "route": ["SUBCUTANEOUS"], "frequencyType": ["WEEKLY"]}},
     "diet.foods.custom.create": {"fields": ["name", "basisType", "servingName", "categoryCode", "caloriesKcal", "proteinG", "carbsG", "fatG", "sourceNote", "sourceType"], "enums": {"basisType": ["PER_SERVING"], "sourceType": ["USER_CUSTOM"]}},
     "media.upload": {"fields": ["purpose", "contentBase64", "filename"], "enums": {"purpose": ["diet", "journey"]}},
     "medication.logs.create": {"fields": ["clientRecordId", "localDate", "recordTime", "planId", "actualDoseAmount", "actualDoseUnit", "status", "route"], "enums": {"actualDoseUnit": ["MG"], "status": ["TAKEN"], "route": ["SUBCUTANEOUS"]}},

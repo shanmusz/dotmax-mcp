@@ -68,6 +68,13 @@ class PortfolioTest(unittest.TestCase):
             self.assertNotIn("valueNum", row)
             self.assertEqual(row["clientRecordId"], "ces-hi-" + row["localDate"])
 
+    def test_medication_plan_declares_sunday_and_passes_write_schema(self):
+        seed = emma.build_seed(self.portfolio, emma.ANCHOR)
+        plan = seed.medication_plan()
+        self.assertEqual(plan["frequencyConfig"], {"weekday": "周日"})
+        schema = emma.load_catalog()["writeSchemas"]["medication.plans.create"]
+        self.assertIsNone(emma.schema_error(schema, plan))
+
     def test_dates_slot_ids_and_partial_day_preserve_cronjob_contract(self):
         seed = emma.build_seed(self.portfolio, emma.ANCHOR)
         self.assertEqual(seed.records["indicators"][0]["clientRecordId"], "ces-uuncr-2026-11-01")
@@ -328,7 +335,7 @@ class PortfolioTest(unittest.TestCase):
         for row in rows["weight.records.list"]:
             row["photos"] = [{"angle": "FRONT"}] if row["localDate"] in seed.journey_photos else []
         regimen = {"doseAmount": 5, "doseUnit": "MG", "route": "SUBCUTANEOUS", "frequencyType": "WEEKLY",
-                   "effectiveDate": "2026-11-01"}
+                   "effectiveDate": "2026-11-01", "frequencyConfig": {"weekday": "周日"}}
         plan = {"clientRecordId": "emma-plan", "id": "91", "medicationName": "Tirzepatide (Zepbound)",
                 "medicationCategory": "GLP1", "startDate": "2026-11-01", "status": "ACTIVE",
                 "activeVersion": regimen}
@@ -423,6 +430,8 @@ class PortfolioTest(unittest.TestCase):
             (regimen, "doseUnit", "ML", "activeVersion.doseUnit"),
             (regimen, "route", "ORAL", "activeVersion.route"),
             (regimen, "frequencyType", "DAILY", "activeVersion.frequencyType"),
+            (regimen, "frequencyConfig", {}, "activeVersion.frequencyConfig.weekday"),
+            (regimen, "frequencyConfig", {"weekday": "周一"}, "activeVersion.frequencyConfig.weekday"),
         ]
         for target, field, value, expected_field in plan_changes:
             with self.subTest(planField=expected_field), patch.dict(target, {field: value}):

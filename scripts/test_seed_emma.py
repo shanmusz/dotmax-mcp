@@ -1,4 +1,5 @@
 import base64
+import os
 from collections import Counter
 from contextlib import redirect_stdout
 from datetime import date, timedelta
@@ -149,13 +150,16 @@ class PortfolioTest(unittest.TestCase):
         seed = emma.build_seed(self.portfolio, emma.ANCHOR)
         rows = {tool: [dict(record, id=i) for i, record in enumerate(seed.records[kind], 1)]
                 for kind, (_, tool) in emma.RECORD_TOOLS.items()}
+        for row in rows["medication.logs.list"]:
+            row["planId"] = 91
         for row in rows["diet.records.list"]:
             row["photoCount"] = 1
         for row in rows["weight.records.list"]:
             row["photos"] = [{"angle": "FRONT"}] if row["localDate"] in seed.journey_photos else []
         values = {
             "medication.logs.summary": {"takenDays": 9, "firstTakenDate": "2026-11-01"},
-            "health.urine.snapshot": {"HI": {"valueText": "#F1E2A2"}},
+            "health.urine.snapshot": [{"code": "HI", "value": "#F1E2A2"}],
+            "medication.plans.list": [{"clientRecordId": "emma-plan", "id": "91"}],
             "health.goals.get": seed.goal_requests(),
             "health.profile.get": {"heightCm": "162.56", "weightKg": "62.00"},
             **rows,
@@ -179,11 +183,138 @@ class PortfolioTest(unittest.TestCase):
         self.assertTrue(report["ok"])
         self.assertEqual(report["records"]["indicators"]["matched"], 168)
         self.assertEqual(report["urineTrends"]["HI"], {"expected": 56, "matched": 56})
-        self.assertEqual(report["attachments"], {"dietWithPhotos": 237, "journeyWithPhotos": 49})
+        self.assertEqual(report["attachments"]["dietWithPhotos"], 237)
+        self.assertEqual(report["attachments"]["journeyWithFrontPhotos"], 49)
+        self.assertIn("cannot compare image bytes", report["attachments"]["verificationScope"])
+
+        dose = rows["medication.logs.list"][0]
+        journey = rows["weight.records.list"][0]
+        cases = (
+            ("wrong plan", dose, "planId", 92, "dose", "ces-dose-2026-11-01"),
+            ("wrong angle", journey, "photos", [{"angle": "SIDE"}], "journey", "ces-journey-2026-11-01"),
+        )
+        for label, row, field, bad_value, kind, client_id in cases:
+            with self.subTest(label):
+                with patch.dict(row, {field: bad_value}):
+                    report = emma.reconcile(mcp, seed)
+                self.assertFalse(report["ok"])
+                self.assertEqual(report["records"][kind]["mismatchedIds"], [client_id])
+
+        for empty_snapshot in (None, [], [{"code": "HI", "value": None}]):
+            with self.subTest(snapshot=empty_snapshot):
+                with patch.dict(values, {"health.urine.snapshot": empty_snapshot}):
+                    report = emma.reconcile(mcp, seed)
+                self.assertFalse(report["ok"])
+                self.assertFalse(report["urineSnapshot"]["present"])
+
+        with patch.dict(values, {"medication.plans.list": [{"clientRecordId": "other", "id": 91}]}):
+            report = emma.reconcile(mcp, seed)
+        self.assertFalse(report["ok"])
+        self.assertFalse(report["medicationPlan"]["found"])
+
+
+def media_schema():
+    return {
+        "type": "object",
+        "properties": {"purpose": {"type": "string", "enum": ["diet", "journey"]},
+                       "contentBase64": {"type": "string"}, "filename": {"type": "string"}},
+        "required": ["purpose", "contentBase64"],
+    }
+
+
+class DiscoveryTest(unittest.TestCase):
+    def gateway(self, tool, schema):
+        scopes = emma.catalog_scopes(emma.load_catalog())
+        client = emma.Mcp("https://gateway.invalid/mcp", "test-token")
+        search = {"catalogVersion": "fixture", "items": [
+            {"tool": name, "requiredScope": scope, "authorized": True,
+             "inputSchema": schema if name == tool else None}
+            for name, scope in scopes.items()
+        ]}
+        client.rpc = Mock(side_effect=[
+            {"serverInfo": {"version": "0.9.1"}}, None, {"structuredContent": search}
+        ])
+        return client
+
+    def test_gateway_preflight_accepts_compatible_schema_expansion(self):
+        schema = media_schema()
+        schema["properties"]["optionalMetadata"] = {"type": "string"}
+        schema["properties"]["purpose"]["enum"].append("other")
+        client = self.gateway("media.upload", schema)
+        client.start({"media.upload"})
+        self.assertEqual(client.catalog_version, "fixture")
+
+    def test_gateway_preflight_rejects_breaking_input_schema_before_mutations(self):
+        def remove_property(schema):
+            del schema["properties"]["contentBase64"]
+
+        def add_requirement(schema):
+            schema["properties"]["checksum"] = {"type": "string"}
+            schema["required"].append("checksum")
+
+        def narrow_enum(schema):
+            schema["properties"]["purpose"]["enum"].remove("journey")
+
+        def remove_enum(schema):
+            del schema["properties"]["purpose"]["enum"]
+
+        for change, error in [(remove_property, "missing properties contentBase64"),
+                              (add_requirement, "required fields"), (narrow_enum, "enum values"),
+                              (remove_enum, "enum values")]:
+            with self.subTest(change=change.__name__):
+                schema = media_schema()
+                change(schema)
+                client = self.gateway("media.upload", schema)
+                with self.assertRaisesRegex(emma.SeedError, rf"media\.upload: .*{error}"):
+                    client.start({"media.upload"})
+                tool_calls = [args[1]["name"] for args, _ in client.rpc.call_args_list
+                              if args[0] == "tools/call"]
+                self.assertEqual(tool_calls, ["search"])
+
+    def test_gateway_preflight_rejects_hi_number_requirement(self):
+        schema = {"type": "object", "properties": {
+            name: {} for name in ("clientRecordId", "localDate", "recordTime", "indicatorCode",
+                                 "sourceType", "valueNum", "valueText")},
+            "anyOf": [{"required": ["valueNum"]}]}
+        schema["properties"]["sourceType"]["enum"] = ["MCP_AGENT"]
+        tool = "indicators.manual.create"
+        with self.assertRaisesRegex(emma.SeedError, "required fields"):
+            self.gateway(tool, schema).start({tool})
 
 
 class TransportTest(unittest.TestCase):
-    def test_mcp_curl_envelope_authorization_and_resolve(self):
+    def connect(self, endpoint, environment="dev", resolve=None):
+        argv = ["--portfolio-dir", ".", "--token", "test-token",
+                "--endpoint", endpoint, "--environment", environment]
+        if resolve:
+            argv += ["--resolve", resolve]
+        with patch.dict(os.environ, {}, clear=True):
+            return emma.connect(emma.parse_args(argv))
+
+    def test_http_rejected_for_remote_dev_and_prod(self):
+        for environment in ("dev", "prod"):
+            for host in ("gateway.invalid", "120.79.214.83", "localhost.invalid", "127.0.0.2"):
+                with self.subTest(environment=environment, host=host):
+                    with self.assertRaisesRegex(emma.SeedError, "HTTPS is required"):
+                        self.connect(f"http://{host}/mcp", environment)
+
+    def test_http_allows_loopback_but_rejects_resolve_override(self):
+        for environment in ("dev", "prod"):
+            for host in ("127.0.0.1", "localhost", "[::1]"):
+                with self.subTest(environment=environment, host=host):
+                    endpoint = f"http://{host}/mcp"
+                    self.assertEqual(self.connect(endpoint, environment).endpoint, endpoint)
+                    with self.assertRaisesRegex(emma.SeedError, "HTTPS is required"):
+                        self.connect(endpoint, environment, f"{host}:80:192.0.2.1")
+
+    def test_https_allows_remote_resolve(self):
+        endpoint = "https://gateway.invalid/mcp"
+        resolve = "gateway.invalid:443:120.79.214.83"
+        for environment in ("dev", "prod"):
+            client = self.connect(endpoint, environment, resolve)
+            self.assertEqual((client.endpoint, client.resolve), (endpoint, resolve))
+
+    def test_mcp_curl_envelope_and_authorization(self):
         requests = []
 
         class Handler(BaseHTTPRequestHandler):
@@ -203,8 +334,9 @@ class TransportTest(unittest.TestCase):
                 elif data["params"]["name"] == "search":
                     result = {"structuredContent": {
                         "catalogVersion": "fixture-version",
-                        "items": [{"tool": tool, "requiredScope": scope, "authorized": True}
-                                  for tool, scope in emma.catalog_scopes().items()],
+                        "items": [{"tool": tool, "requiredScope": scope, "authorized": True,
+                                   "inputSchema": media_schema() if tool == "media.upload" else None}
+                                  for tool, scope in emma.catalog_scopes(emma.load_catalog()).items()],
                     }}
                 else:
                     result = {"structuredContent": {"status": 200, "body": {"mediaId": "fixture"}}}
@@ -218,8 +350,8 @@ class TransportTest(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever)
             thread.start()
             try:
-                mcp = emma.Mcp(f"http://gateway.invalid:{server.server_port}/mcp", "test-token",
-                              "edge.invalid", f"gateway.invalid:{server.server_port}:127.0.0.1")
+                mcp = emma.Mcp(f"http://localhost:{server.server_port}/mcp", "test-token",
+                              "edge.invalid")
                 mcp.start({"media.upload"})
                 arguments = {"filename": '公益"img.jpg', "purpose": "diet",
                              "contentBase64": base64.b64encode(b"fixture image").decode("ascii")}

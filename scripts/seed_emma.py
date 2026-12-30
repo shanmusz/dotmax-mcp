@@ -20,12 +20,14 @@ PROFILE = {"heightCm": 162.56, "weightKg": 62}
 GOALS = {"WATER_ML": 1800, "PROTEIN_G": 90, "WEIGHT_KG": 60}
 INDICATORS = {"UUNCr": ("uuncr", "ratio"), "KET": ("ket", "ketones"), "HI": ("hi", None)}
 SOURCE = "MCP_AGENT"
+URINE_SOURCES = [SOURCE, "USER_MANUAL"]
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 COLORS = {"straw": "#F1E2A2", "amber": "#C18A30"}
 READS = {
     "health.profile.get", "health.goals.get", "health.urine.snapshot",
     "health.urine.trends", "indicators.manual.list", "weight.records.list",
     "diet.records.list", "water.records.list", "medication.logs.list",
-    "medication.logs.summary", "diet.foods.search",
+    "medication.logs.summary", "medication.plans.list", "diet.foods.search",
 }
 WRITES = {"health.profile.update", "health.goals.upsert", "medication.plans.create",
           "diet.foods.custom.create", "media.upload"}
@@ -174,13 +176,78 @@ def build_seed(portfolio, anchor):
     return seed
 
 
-def catalog_scopes():
-    groups = json.loads(Path(__file__).with_name("catalog-v0.9.1.json").read_text(encoding="utf-8"))
-    return {name: scope for scope, names in groups.items() for name in names}
+def load_catalog():
+    return json.loads(Path(__file__).with_name("catalog-v0.9.1.json").read_text(encoding="utf-8"))
+
+
+def catalog_scopes(catalog):
+    return {name: scope for scope, names in catalog["scopes"].items() for name in names}
+
+
+def accepts_fields(schema, fields):
+    if not set(schema.get("required", ())) <= fields:
+        return False
+    if not all(accepts_fields(branch, fields) for branch in schema.get("allOf", ())):
+        return False
+    if "anyOf" in schema and not any(accepts_fields(branch, fields) for branch in schema["anyOf"]):
+        return False
+    if "oneOf" in schema:
+        return sum(accepts_fields(branch, fields) for branch in schema["oneOf"]) == 1
+    return True
+
+
+def check_input_schema(tool, schema, contract):
+    def fail(reason):
+        raise SeedError(f"Gateway inputSchema drift for {tool}: {reason}")
+
+    if not isinstance(schema, dict) or schema.get("type") != "object":
+        fail("expected an object schema")
+    properties = schema.get("properties", {})
+    if not isinstance(properties, dict):
+        fail("expected a properties object")
+    for variant in contract.get("variants", [[]]):
+        fields = set(contract["fields"]) | set(variant)
+        if missing := fields - properties.keys():
+            fail("missing properties " + ", ".join(sorted(missing)))
+        if not accepts_fields(schema, fields):
+            fail("required fields reject an Emma request variant")
+
+    for field, values in contract.get("enums", {}).items():
+        name = field.removesuffix("[]")
+        prop = properties[name]
+        if field.endswith("[]"):
+            if prop.get("type") != "array":
+                fail(f"{name} is no longer an array")
+            prop = prop.get("items", {})
+        if not set(values) <= set(prop.get("enum", ())):
+            fail(f"{field} no longer accepts the required enum values")
+
+    for field, nested in contract.get("objects", {}).items():
+        name = field.removesuffix("[]")
+        prop = properties[name]
+        if field.endswith("[]"):
+            if prop.get("type") != "array":
+                fail(f"{name} is no longer an array")
+            prop = prop.get("items", {})
+        check_input_schema(f"{tool}.{field}", prop, nested)
+
+
+def validate_endpoint(endpoint, resolve):
+    parsed = urlsplit(endpoint)
+    if (parsed.scheme not in {"https", "http"} or not parsed.hostname
+            or parsed.username is not None or parsed.password is not None
+            or parsed.query or parsed.fragment):
+        raise SeedError("Provide an HTTP(S) MCP URL without credentials, query or fragment")
+    if parsed.scheme == "http" and (parsed.hostname not in LOOPBACK_HOSTS or resolve):
+        raise SeedError("HTTPS is required for non-loopback MCP endpoints and for --resolve")
+    return parsed
 
 
 class Mcp:
     def __init__(self, endpoint, token, host=None, resolve=None):
+        parsed = validate_endpoint(endpoint, resolve)
+        if parsed.scheme == "http" and parsed.hostname == "localhost":
+            resolve = f"localhost:{parsed.port or 80}:127.0.0.1,[::1]"
         self.endpoint = endpoint
         self.token = token
         self.host = host
@@ -242,13 +309,18 @@ class Mcp:
     def refresh(self):
         result = self.tool("search", {"limit": 100})
         items = result["items"]
+        catalog = load_catalog()
         discovered = {item["tool"]: item["requiredScope"] for item in items}
-        if len(items) != 34 or result.get("moreTools") or discovered != catalog_scopes():
+        if len(items) != 34 or result.get("moreTools") or discovered != catalog_scopes(catalog):
             raise SeedError("Gateway discovery does not match the 34-tool v0.9.1 catalog")
         missing = self.required - {item["tool"] for item in items if item["authorized"]}
         if missing:
             scopes = ", ".join(sorted({discovered[tool] for tool in missing}))
             raise SeedError(f"Bearer grant is missing required scopes: {scopes}")
+        for item in items:
+            name = item["tool"]
+            if name in self.required:
+                check_input_schema(name, item.get("inputSchema"), catalog["inputContracts"][name])
         self.catalog_version = result["catalogVersion"]
 
     def invoke(self, tool, arguments=None):
@@ -337,7 +409,11 @@ def import_seed(mcp, seed):
             mcp.invoke(tool, row)
 
 
-def compare_records(seed, kind, observed):
+def has_front_photo(row):
+    return any(photo.get("angle") == "FRONT" for photo in row.get("photos") or [])
+
+
+def compare_records(seed, kind, observed, plan_id):
     expected = {row["clientRecordId"]: row for row in seed.records[kind]}
     ids = [row["clientRecordId"] for row in observed if row.get("clientRecordId") in expected]
     counts = Counter(ids)
@@ -349,13 +425,15 @@ def compare_records(seed, kind, observed):
         if kind == "dose":
             matches &= all(row.get(field) == planned[field] for field in
                            ("actualDoseAmount", "actualDoseUnit", "status"))
+            matches &= plan_id is not None and str(row.get("planId")) == str(plan_id)
         elif kind == "indicators":
             matches &= all(row.get(field) == planned.get(field) for field in
                            ("indicatorCode", "valueNum", "valueText"))
         elif kind == "journey":
             matches &= (row.get("weightKg") == planned["weightKg"]
                         and row.get("note") == planned.get("note")
-                        and bool(row.get("photos")) == (planned["localDate"] in seed.journey_photos))
+                        and (has_front_photo(row) if planned["localDate"] in seed.journey_photos
+                             else not row.get("photos")))
         elif kind == "diet":
             matches &= row.get("photoCount", 0) >= 1 and row.get("remark") == planned["remark"]
         elif kind == "water":
@@ -371,18 +449,27 @@ def compare_records(seed, kind, observed):
 
 
 def reconcile(mcp, seed):
+    plan_key = seed.medication_plan()["clientRecordId"]
+    plans = [plan for plan in mcp.invoke("medication.plans.list")
+             if plan.get("clientRecordId") == plan_key]
+    plan_id = plans[0].get("id") if len(plans) == 1 else None
     count_checks = {}
     family_records = {}
     for kind in RECORD_TOOLS:
-        count_checks[kind], actual = compare_records(seed, kind, list_records(mcp, seed, kind))
+        count_checks[kind], actual = compare_records(seed, kind, list_records(mcp, seed, kind), plan_id)
         family_records[kind] = actual
     manual = family_records["indicators"]
     attachments = {
         "dietWithPhotos": sum(row.get("photoCount", 0) >= 1 for row in family_records["diet"].values()),
-        "journeyWithPhotos": sum(bool(row.get("photos")) for row in family_records["journey"].values()),
+        "journeyWithFrontPhotos": sum(has_front_photo(row) for row in family_records["journey"].values()),
+        "verificationScope": "Record attachment metadata only; list tools cannot compare image bytes.",
     }
     checked_foods = sum(find_food(mcp, food) is not None for food in seed.foods.values())
-    snapshot = mcp.invoke("health.urine.snapshot")
+    snapshot = mcp.invoke("health.urine.snapshot", {"sourceTypes": URINE_SOURCES})
+    snapshot_present = isinstance(snapshot, list) and any(
+        isinstance(item, dict) and item.get("code") in INDICATORS
+        and item.get("value") not in (None, "") for item in snapshot
+    )
     expected_trends = {code: [row for row in seed.records["indicators"]
                               if row["indicatorCode"] == code] for code in INDICATORS}
     trends = {}
@@ -391,7 +478,7 @@ def reconcile(mcp, seed):
         points = [point for month in sorted(months)
                   for point in mcp.invoke("health.urine.trends", {
                       "period": "month", "code": code, "date": f"{month}-01",
-                      "timeZone": "America/Los_Angeles", "sourceTypes": [SOURCE, "USER_MANUAL"]
+                      "timeZone": "America/Los_Angeles", "sourceTypes": URINE_SOURCES
                   })]
         point_counts = Counter(str(point.get("recordId")) for point in points)
         matched = sum(1 for row in expected if row["clientRecordId"] in manual
@@ -413,12 +500,13 @@ def reconcile(mcp, seed):
         and checked_foods == len(seed.foods)
         and all(item["expected"] == item["matched"] for item in trends.values())
         and medication == {"takenDays": len(seed.records["dose"]), "firstTakenDate": str(seed.start)}
-        and goals_ok and profile_ok
+        and plan_id is not None and snapshot_present and goals_ok and profile_ok
     )
     return {
         **seed.summary(), "ok": ok, "records": count_checks,
         "foods": {"expected": len(seed.foods), "matched": checked_foods},
-        "urineSnapshot": {"read": True, "present": bool(snapshot)},
+        "urineSnapshot": {"read": True, "present": snapshot_present},
+        "medicationPlan": {"clientRecordId": plan_key, "found": plan_id is not None},
         "urineTrends": trends, "medicationSummary": medication, "attachments": attachments,
         "goals": {"ok": goals_ok, "targetValues": {key: goals.get(key, {}).get("targetValue") for key in GOALS}},
         "profile": {"ok": profile_ok, **profile},
@@ -452,20 +540,16 @@ def connect(args):
         base_url = os.environ.get(f"{prefix}_BASE_URL") or os.environ.get("DOTMAX_MCP_BASE_URL")
     if not endpoint and not base_url:
         raise SeedError("Set --endpoint, --base-url or the corresponding environment variable")
-    parsed = urlsplit(endpoint or base_url)
-    if (parsed.scheme not in {"https", "http"} or not parsed.hostname
-            or parsed.username is not None or parsed.password is not None
-            or parsed.query or parsed.fragment or (args.environment == "prod" and parsed.scheme != "https")):
-        raise SeedError("Provide an HTTP(S) MCP URL without credentials, query or fragment; prod requires HTTPS")
+    host = args.host or os.environ.get(f"{prefix}_HOST") or os.environ.get("DOTMAX_MCP_HOST")
+    resolve = args.resolve or os.environ.get(f"{prefix}_RESOLVE") or os.environ.get("DOTMAX_MCP_RESOLVE")
+    if any(value and any(char.isspace() for char in value) for value in (endpoint or base_url, host, resolve)):
+        raise SeedError("MCP URL, host and resolve must be free of whitespace")
+    parsed = validate_endpoint(endpoint or base_url, resolve)
     if endpoint is None:
         endpoint = urlunsplit(parsed._replace(path=parsed.path.rstrip("/") + "/mcp"))
     token = args.token or os.environ.get(f"{prefix}_TOKEN") or os.environ.get("DOTMAX_MCP_TOKEN", "")
     if not re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", token):
         raise SeedError("Provide a valid OAuth bearer token through DOTMAX_MCP_TOKEN or --token")
-    host = args.host or os.environ.get(f"{prefix}_HOST") or os.environ.get("DOTMAX_MCP_HOST")
-    resolve = args.resolve or os.environ.get(f"{prefix}_RESOLVE") or os.environ.get("DOTMAX_MCP_RESOLVE")
-    if any(value and any(char.isspace() for char in value) for value in (endpoint, host, resolve)):
-        raise SeedError("MCP URL, host and resolve must be free of whitespace")
     return Mcp(endpoint, token, host, resolve)
 
 

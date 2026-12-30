@@ -6,7 +6,7 @@
 python3 scripts/seed_emma.py --portfolio-dir "$PORTFOLIO_DIR" --anchor-date 2026-12-30 --dry-run
 ```
 
-正式导入使用演示账号签发的 OAuth Bearer Token。导入需授予 `health:read`、`logs:write` 和 `health:manage`。网关必须是 v0.9.1，并通过 `search` 公布对应 34 项工具。`--verify-only` 只需 `health:read`。请通过环境变量提供短期令牌。
+正式导入使用演示账号签发的 OAuth Bearer Token。导入需授予 `health:read`、`logs:write` 和 `health:manage`。网关必须是 v0.9.1。脚本通过 `search` 核对 34 项工具的 scope，以及本次调用工具的必需属性和关键枚举。`--verify-only` 只需 `health:read`。请通过环境变量提供短期令牌。
 
 ```sh
 python3 scripts/seed_emma.py --portfolio-dir "$PORTFOLIO_DIR" --environment dev \
@@ -16,11 +16,11 @@ python3 scripts/seed_emma.py --portfolio-dir "$PORTFOLIO_DIR" --environment dev 
   --endpoint "$DEV_MCP_ENDPOINT" --verify-only
 ```
 
-`--base-url` 会追加 `/mcp`，`--endpoint` 接收完整路径。`--host` 可指定 HTTP Host。`--resolve` 按 `HOST:PORT:ADDRESS` 指定连接地址，并沿用 URL 中的主机名校验 TLS。`--environment prod` 要求 HTTPS。对应的环境变量为 `DOTMAX_MCP_ENDPOINT`、`DOTMAX_MCP_BASE_URL`、`DOTMAX_MCP_HOST`、`DOTMAX_MCP_RESOLVE`、`DOTMAX_MCP_TOKEN`，其中 `DOTMAX_MCP_DEV_*` 和 `DOTMAX_MCP_PROD_*` 优先于通用值。更换环境需要切换演示账号的令牌和网关配置。
+`--base-url` 会追加 `/mcp`，`--endpoint` 接收完整路径。`--host` 可指定 HTTP Host。`--resolve` 按 `HOST:PORT:ADDRESS` 指定连接地址，并沿用 URL 中的主机名校验 TLS。dev 和 prod 的远程网关都要求 HTTPS。HTTP 仅允许直连 `127.0.0.1`、`localhost` 和 `[::1]`。开发公网边缘网关可设 `DEV_EDGE_IP=120.79.214.83`，同时在 HTTPS URL 中使用开发网关的域名。对应的环境变量为 `DOTMAX_MCP_ENDPOINT`、`DOTMAX_MCP_BASE_URL`、`DOTMAX_MCP_HOST`、`DOTMAX_MCP_RESOLVE`、`DOTMAX_MCP_TOKEN`，其中 `DOTMAX_MCP_DEV_*` 和 `DOTMAX_MCP_PROD_*` 优先于通用值。更换环境需要切换演示账号的令牌和网关配置。
 
 使用同一个账号和锚点串行运行。中断后重跑同一命令，脚本会按 `clientRecordId` 回查已存在的记录，再按名称检查并复用私人食物。私人食物创建接口没有幂等键，并行运行可能创建重复食物。媒体 ID 按本次运行复用。若中断发生在上传完成与记录保存之间，续跑可能重新上传未绑定的照片。
 
-导入末尾自动回查。JSON 汇总包含各记录族的匹配数、缺失和重复的 ID、带照片的记录数、三项尿检趋势点数、用药天数、目标和档案校验。核对不通过时返回退出码 1。校验数以冻结数据的 ID 为准，区间总记录数另行显示。
+导入末尾自动回查。JSON 汇总包含各记录族的匹配数、缺失和重复的 ID、带餐食图和正面体态照的记录数、尿检快照及三项趋势点数、用药天数与给药计划归属、目标和档案校验。列表接口只提供附件元数据，无法逐字节校验图片。核对不通过时返回退出码 1。校验数以冻结数据的 ID 为准，区间总记录数另行显示。
 
 ```sh
 python3 -B -m unittest discover -s scripts -v

@@ -1,44 +1,70 @@
 {
-  "health:read": [
-    "health.summary.daily",
-    "health.urine.snapshot",
-    "health.urine.trends",
-    "health.report.get",
-    "health.goals.get",
-    "diet.records.list",
-    "diet.foods.search",
-    "diet.foods.detail",
-    "water.records.list",
-    "weight.records.list",
-    "medication.plans.list",
-    "medication.logs.list",
-    "medication.logs.summary",
-    "mood.notes.list",
-    "indicators.manual.list",
-    "health.profile.get"
-  ],
-  "logs:write": [
-    "diet.records.create",
-    "diet.records.update",
-    "diet.records.delete",
-    "water.records.create",
-    "water.records.delete",
-    "weight.records.create",
-    "weight.records.delete",
-    "medication.logs.create",
-    "mood.notes.upsert",
-    "indicators.manual.create",
-    "indicators.manual.delete",
-    "media.upload"
-  ],
-  "device:read": [
-    "device.list",
-    "device.status.get"
-  ],
-  "health:manage": [
-    "health.profile.update",
-    "health.goals.upsert",
-    "medication.plans.create",
-    "diet.foods.custom.create"
-  ]
+  "scopes": {
+    "health:read": [
+      "health.summary.daily",
+      "health.urine.snapshot",
+      "health.urine.trends",
+      "health.report.get",
+      "health.goals.get",
+      "diet.records.list",
+      "diet.foods.search",
+      "diet.foods.detail",
+      "water.records.list",
+      "weight.records.list",
+      "medication.plans.list",
+      "medication.logs.list",
+      "medication.logs.summary",
+      "mood.notes.list",
+      "indicators.manual.list",
+      "health.profile.get"
+    ],
+    "logs:write": [
+      "diet.records.create",
+      "diet.records.update",
+      "diet.records.delete",
+      "water.records.create",
+      "water.records.delete",
+      "weight.records.create",
+      "weight.records.delete",
+      "medication.logs.create",
+      "mood.notes.upsert",
+      "indicators.manual.create",
+      "indicators.manual.delete",
+      "media.upload"
+    ],
+    "device:read": [
+      "device.list",
+      "device.status.get"
+    ],
+    "health:manage": [
+      "health.profile.update",
+      "health.goals.upsert",
+      "medication.plans.create",
+      "diet.foods.custom.create"
+    ]
+  },
+  "inputContracts": {
+    "health.profile.update": {"fields": ["heightCm", "weightKg"]},
+    "health.goals.upsert": {"fields": ["goalType", "targetValue", "effectiveFrom"], "enums": {"goalType": ["WATER_ML", "PROTEIN_G", "WEIGHT_KG"]}},
+    "medication.plans.create": {"fields": ["clientRecordId", "medicationName", "medicationCategory", "startDate", "doseAmount", "doseUnit", "route", "frequencyType"], "enums": {"medicationCategory": ["GLP1"], "doseUnit": ["MG"], "route": ["SUBCUTANEOUS"], "frequencyType": ["WEEKLY"]}},
+    "diet.foods.custom.create": {"fields": ["name", "basisType", "servingName", "categoryCode", "caloriesKcal", "proteinG", "carbsG", "fatG", "sourceNote"], "enums": {"basisType": ["PER_SERVING"]}},
+    "media.upload": {"fields": ["purpose", "contentBase64", "filename"], "enums": {"purpose": ["diet", "journey"]}},
+    "medication.logs.create": {"fields": ["clientRecordId", "localDate", "recordTime", "planId", "actualDoseAmount", "actualDoseUnit", "status", "route"], "enums": {"actualDoseUnit": ["MG"], "status": ["TAKEN"], "route": ["SUBCUTANEOUS"]}},
+    "indicators.manual.create": {"fields": ["clientRecordId", "localDate", "recordTime", "indicatorCode", "sourceType"], "variants": [["valueNum"], ["valueText"]], "enums": {"sourceType": ["MCP_AGENT"]}},
+    "weight.records.create": {"fields": ["clientRecordId", "localDate", "recordTime", "weightKg"], "variants": [[], ["note", "photos"]], "objects": {"photos[]": {"fields": ["mediaId", "angle"], "enums": {"angle": ["FRONT"]}}}},
+    "diet.records.create": {"fields": ["clientRecordId", "localDate", "recordTime", "dietPeriod", "name", "calories", "proteins", "carbs", "fats", "quantity", "unit", "remark", "mediaIds", "foodSnapshot"], "enums": {"dietPeriod": ["BREAKFAST", "LUNCH", "DINNER", "SNACK"]}, "objects": {"foodSnapshot": {"fields": ["catalogScope", "foodId", "dataVersion", "sourceType"], "enums": {"catalogScope": ["USER"]}}}},
+    "water.records.create": {"fields": ["clientRecordId", "localDate", "recordTime", "drinkType", "drinkName", "amountMl"], "enums": {"drinkType": ["WATER"]}},
+    "medication.logs.list": {"fields": ["startTime", "endTime"]},
+    "indicators.manual.list": {"fields": ["startTime", "endTime"]},
+    "weight.records.list": {"fields": ["startTime", "endTime"]},
+    "diet.records.list": {"fields": ["startTime", "endTime"]},
+    "water.records.list": {"fields": ["startTime", "endTime"]},
+    "diet.foods.search": {"fields": ["keyword"]},
+    "health.profile.get": {"fields": []},
+    "medication.plans.list": {"fields": []},
+    "health.goals.get": {"fields": ["date"]},
+    "medication.logs.summary": {"fields": ["startDate", "endDate"]},
+    "health.urine.snapshot": {"fields": ["sourceTypes"], "enums": {"sourceTypes[]": ["MCP_AGENT", "USER_MANUAL"]}},
+    "health.urine.trends": {"fields": ["period", "code", "date", "timeZone", "sourceTypes"], "enums": {"period": ["month"], "sourceTypes[]": ["MCP_AGENT", "USER_MANUAL"]}}
+  }
 }

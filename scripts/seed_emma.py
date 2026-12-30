@@ -5,7 +5,7 @@ import base64
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 import json
 import math
 import os
@@ -629,13 +629,15 @@ def import_seed(mcp, seed):
             results[key] = receipt
 
 
-def has_front_photo(row):
-    return any(photo.get("angle") == "FRONT" for photo in row.get("photos") or [])
+def has_single_front_photo(row):
+    photos = row.get("photos")
+    return (isinstance(photos, list) and len(photos) == 1
+            and isinstance(photos[0], dict) and photos[0].get("angle") == "FRONT")
 
 
 RECORD_FIELDS = {
-    "dose": ("actualDoseAmount", "actualDoseUnit", "status", "route"),
-    "indicators": ("indicatorCode", "valueNum", "valueText"),
+    "dose": ("medicationNameSnapshot", "actualDoseAmount", "actualDoseUnit", "status", "route"),
+    "indicators": ("indicatorCode", "valueNum", "valueText", "sourceType"),
     "journey": ("weightKg", "note"),
     "diet": ("dietPeriod", "name", "quantity", "unit", "calories", "proteins", "carbs", "fats", "remark"),
     "water": ("amountMl", "drinkType", "drinkName"),
@@ -658,12 +660,12 @@ def same_record_time(actual, expected):
         return False
 
 
-def has_diet_photo(row):
+def has_single_diet_photo(row):
     count = row.get("photoCount")
-    return type(count) is int and count >= 1
+    return type(count) is int and count == 1
 
 
-def compare_records(seed, kind, observed, plan_id):
+def compare_records(seed, kind, observed, plan_id, plan_ok):
     expected = {row["clientRecordId"]: row for row in seed.records[kind]}
     ids = [row["clientRecordId"] for row in observed if row.get("clientRecordId") in expected]
     counts = Counter(ids)
@@ -673,16 +675,21 @@ def compare_records(seed, kind, observed, plan_id):
     for key, row in actual.items():
         planned = expected[key]
         fields = ("localDate", *RECORD_FIELDS[kind])
-        differences = [field for field in fields if not same_value(row.get(field), planned.get(field))]
+        expected_fields = planned if kind != "dose" else {**planned, "medicationNameSnapshot": MEDICATION}
+        differences = [field for field in fields if not same_value(row.get(field), expected_fields.get(field))]
         if not same_record_time(row.get("recordTime"), planned["recordTime"]):
             differences.append("recordTime")
-        if kind == "dose" and (plan_id is None or str(row.get("planId")) != str(plan_id)):
-            differences.append("planId")
+        if kind == "dose":
+            if plan_id is None or str(row.get("planId")) != str(plan_id):
+                differences.append("planId")
+            elif not plan_ok:
+                differences.append("medicationPlan")
         if kind == "journey":
             should_have_photo = planned["localDate"] in seed.journey_photos
-            if (should_have_photo and not has_front_photo(row)) or (not should_have_photo and row.get("photos")):
+            photos_ok = has_single_front_photo(row) if should_have_photo else row.get("photos") in (None, [])
+            if not photos_ok:
                 differences.append("photos")
-        if kind == "diet" and not has_diet_photo(row):
+        if kind == "diet" and not has_single_diet_photo(row):
             differences.append("photoCount")
         if differences:
             mismatched[key] = sorted(differences)
@@ -696,20 +703,57 @@ def compare_records(seed, kind, observed, plan_id):
     }, actual
 
 
+def exact_number(actual, expected):
+    try:
+        number = Decimal(str(actual))
+    except InvalidOperation:
+        return False
+    return number.is_finite() and number == Decimal(str(expected))
+
+
+def reconcile_plan(seed, plans):
+    expected = seed.medication_plan()
+    key = expected["clientRecordId"]
+    matches = [plan for plan in plans if plan.get("clientRecordId") == key]
+    plan = matches[0] if len(matches) == 1 else {}
+    plan_id = plan.get("id")
+    differences = []
+    if plan:
+        try:
+            plan_id = identity_id(plan_id)
+        except SeedError:
+            plan_id = None
+            differences.append("id")
+        differences.extend(field for field in ("medicationName", "medicationCategory", "startDate")
+                           if plan.get(field) != expected[field])
+        version = plan.get("activeVersion")
+        if not isinstance(version, dict):
+            differences.append("activeVersion")
+        else:
+            differences.extend(f"activeVersion.{field}" for field in ("doseUnit", "route", "frequencyType")
+                               if version.get(field) != expected[field])
+            if not exact_number(version.get("doseAmount"), expected["doseAmount"]):
+                differences.append("activeVersion.doseAmount")
+    return plan_id, {"clientRecordId": key, "found": bool(plan), "observed": len(matches),
+                     "matched": int(plan_id is not None and not differences),
+                     "mismatchedFields": sorted(differences)}
+
+
 def reconcile(mcp, seed):
-    plan_key = seed.medication_plan()["clientRecordId"]
-    plans = [plan for plan in mcp.invoke("medication.plans.list")
-             if plan.get("clientRecordId") == plan_key]
-    plan_id = plans[0].get("id") if len(plans) == 1 else None
+    plan_id, plan_check = reconcile_plan(seed, mcp.invoke("medication.plans.list"))
+    plan_ok = plan_check["matched"] == 1
     count_checks = {}
     family_records = {}
     for kind in RECORD_TOOLS:
-        count_checks[kind], actual = compare_records(seed, kind, list_records(mcp, seed, kind), plan_id)
+        count_checks[kind], actual = compare_records(seed, kind, list_records(mcp, seed, kind), plan_id, plan_ok)
         family_records[kind] = actual
-    manual = family_records["indicators"]
+    indicator_checks = count_checks["indicators"]
+    invalid_indicator_ids = set(indicator_checks["mismatchedIds"]) | set(indicator_checks["duplicateIds"])
+    manual = {key: row for key, row in family_records["indicators"].items()
+              if key not in invalid_indicator_ids}
     attachments = {
-        "dietWithPhotos": sum(has_diet_photo(row) for row in family_records["diet"].values()),
-        "journeyWithFrontPhotos": sum(has_front_photo(row) for row in family_records["journey"].values()),
+        "dietWithPhotos": sum(has_single_diet_photo(row) for row in family_records["diet"].values()),
+        "journeyWithFrontPhotos": sum(has_single_front_photo(row) for row in family_records["journey"].values()),
         "verificationScope": "Record attachment metadata only; list tools cannot compare image bytes.",
     }
     checked_foods = sum(find_food(mcp, food) is not None for food in seed.foods.values())
@@ -735,29 +779,32 @@ def reconcile(mcp, seed):
     summary = mcp.invoke("medication.logs.summary",
                          {"startDate": str(seed.start), "endDate": str(seed.end)})
     medication = {"takenDays": summary["takenDays"], "firstTakenDate": summary["firstTakenDate"]}
-    goals = {item["goalType"]: item for item in mcp.invoke("health.goals.get", {"date": str(seed.start)})}
-    goals_ok = all(goals.get(goal, {}).get("targetValue") == value
-                   and goals[goal]["effectiveFrom"] == str(seed.start) for goal, value in GOALS.items())
+    goal_rows = mcp.invoke("health.goals.get", {"date": str(seed.start)})
+    goals = {item["goalType"]: item for item in goal_rows}
+    goal_counts = Counter(item["goalType"] for item in goal_rows)
+    goal_differences = [goal for goal, value in GOALS.items() if goal_counts[goal] != 1
+                        or not exact_number(goals[goal].get("targetValue"), value)
+                        or goals[goal].get("effectiveFrom") != str(seed.start)]
     raw_profile = mcp.invoke("health.profile.get")
     profile = {key: raw_profile.get(key) for key in PROFILE}
-    profile_ok = all(value not in (None, "") and float(value) == PROFILE[key]
-                     for key, value in profile.items())
+    profile_differences = [key for key, value in profile.items() if not exact_number(value, PROFILE[key])]
     ok = (
         all(not any(item[field] for field in ("missingIds", "duplicateIds", "mismatchedIds"))
             for item in count_checks.values())
         and checked_foods == len(seed.foods)
         and all(item["expected"] == item["matched"] for item in trends.values())
         and medication == {"takenDays": len(seed.records["dose"]), "firstTakenDate": str(seed.start)}
-        and plan_id is not None and snapshot_present and goals_ok and profile_ok
+        and plan_ok and snapshot_present and not goal_differences and not profile_differences
     )
     return {
         **seed.summary(), "ok": ok, "records": count_checks,
         "foods": {"expected": len(seed.foods), "matched": checked_foods},
         "urineSnapshot": {"read": True, "present": snapshot_present},
-        "medicationPlan": {"clientRecordId": plan_key, "found": plan_id is not None},
+        "medicationPlan": plan_check,
         "urineTrends": trends, "medicationSummary": medication, "attachments": attachments,
-        "goals": {"ok": goals_ok, "targetValues": {key: goals.get(key, {}).get("targetValue") for key in GOALS}},
-        "profile": {"ok": profile_ok, **profile},
+        "goals": {"ok": not goal_differences, "mismatchedFields": goal_differences,
+                  "targetValues": {key: goals.get(key, {}).get("targetValue") for key in GOALS}},
+        "profile": {"ok": not profile_differences, "mismatchedFields": profile_differences, **profile},
     }
 
 

@@ -293,14 +293,18 @@ class PortfolioTest(unittest.TestCase):
                 for kind, (_, tool) in emma.RECORD_TOOLS.items()}
         for row in rows["medication.logs.list"]:
             row["planId"] = 91
+            row["medicationNameSnapshot"] = "Tirzepatide (Zepbound)"
         for row in rows["diet.records.list"]:
             row["photoCount"] = 1
         for row in rows["weight.records.list"]:
             row["photos"] = [{"angle": "FRONT"}] if row["localDate"] in seed.journey_photos else []
+        regimen = {"doseAmount": 5, "doseUnit": "MG", "route": "SUBCUTANEOUS", "frequencyType": "WEEKLY"}
+        plan = {"clientRecordId": "emma-plan", "id": "91", "medicationName": "Tirzepatide (Zepbound)",
+                "medicationCategory": "GLP1", "startDate": "2026-11-01", "activeVersion": regimen}
         values = {
             "medication.logs.summary": {"takenDays": 9, "firstTakenDate": "2026-11-01"},
             "health.urine.snapshot": [{"code": "HI", "value": "#F1E2A2"}],
-            "medication.plans.list": [{"clientRecordId": "emma-plan", "id": "91"}],
+            "medication.plans.list": [plan],
             "health.goals.get": seed.goal_requests(),
             "health.profile.get": {"heightCm": "162.56", "weightKg": "62.00"},
             **rows,
@@ -324,6 +328,7 @@ class PortfolioTest(unittest.TestCase):
         self.assertTrue(report["ok"])
         self.assertEqual(report["records"]["indicators"]["matched"], 168)
         self.assertEqual(report["urineTrends"]["HI"], {"expected": 56, "matched": 56})
+        self.assertEqual(report["medicationPlan"]["matched"], 1)
         self.assertEqual(report["attachments"]["dietWithPhotos"], 237)
         self.assertEqual(report["attachments"]["journeyWithFrontPhotos"], 49)
         self.assertIn("cannot compare image bytes", report["attachments"]["verificationScope"])
@@ -350,8 +355,19 @@ class PortfolioTest(unittest.TestCase):
         }
         checks = [(kind, row, field, bad_value) for kind, (row, changes) in cases.items()
                   for field, bad_value in changes.items()]
-        checks.extend([("indicators", color, "valueText", "#FFFFFF"),
-                       ("indicators", color, "valueNum", 1)])
+        no_photo = rows["weight.records.list"][-1]
+        self.assertEqual(no_photo["photos"], [])
+        checks.extend([
+            ("indicators", color, "valueText", "#FFFFFF"),
+            ("indicators", color, "valueNum", 1),
+            ("indicators", color, "sourceType", "USER_MANUAL"),
+            ("dose", dose, "medicationNameSnapshot", "Wrong drug"),
+            ("dose", dose, "status", "SKIPPED"),
+            ("dose", dose, "route", "ORAL"),
+            ("diet", meal, "photoCount", 2),
+            ("journey", journey, "photos", [{"angle": "FRONT"}, {"angle": "SIDE"}]),
+            ("journey", no_photo, "photos", [{"angle": "FRONT"}]),
+        ])
         for kind, row, field, bad_value in checks:
             with self.subTest(kind=kind, field=field):
                 client_id = row["clientRecordId"]
@@ -361,6 +377,37 @@ class PortfolioTest(unittest.TestCase):
                 self.assertEqual(report["records"][kind]["mismatchedIds"], [client_id])
                 self.assertEqual(report["records"][kind]["mismatchedFields"], {client_id: [field]})
                 self.assertEqual(report["records"][kind]["matched"], len(seed.records[kind]) - 1)
+                if kind == "indicators":
+                    self.assertEqual(sum(item["matched"] for item in report["urineTrends"].values()), 167)
+
+        plan_changes = [
+            (plan, "medicationName", "Wrong drug", "medicationName"),
+            (plan, "medicationCategory", "OTHER", "medicationCategory"),
+            (plan, "startDate", "2026-11-02", "startDate"),
+            (plan, "activeVersion", None, "activeVersion"),
+            (regimen, "doseAmount", 2.5, "activeVersion.doseAmount"),
+            (regimen, "doseUnit", "ML", "activeVersion.doseUnit"),
+            (regimen, "route", "ORAL", "activeVersion.route"),
+            (regimen, "frequencyType", "DAILY", "activeVersion.frequencyType"),
+        ]
+        for target, field, value, expected_field in plan_changes:
+            with self.subTest(planField=expected_field), patch.dict(target, {field: value}):
+                report = emma.reconcile(mcp, seed)
+                self.assertFalse(report["ok"])
+                self.assertEqual(report["medicationPlan"]["matched"], 0)
+                self.assertEqual(report["medicationPlan"]["mismatchedFields"], [expected_field])
+                self.assertEqual(report["records"]["dose"]["matched"], 0)
+
+        for field in ("heightCm", "weightKg"):
+            with self.subTest(profileField=field), patch.dict(values["health.profile.get"], {field: "61.5"}):
+                report = emma.reconcile(mcp, seed)
+                self.assertFalse(report["ok"])
+                self.assertEqual(report["profile"]["mismatchedFields"], [field])
+        for goal in values["health.goals.get"]:
+            with self.subTest(goal=goal["goalType"]), patch.dict(goal, {"targetValue": 51}):
+                report = emma.reconcile(mcp, seed)
+                self.assertFalse(report["ok"])
+                self.assertEqual(report["goals"]["mismatchedFields"], [goal["goalType"]])
 
         for empty_snapshot in (None, [], [{"code": "HI", "value": None}]):
             with self.subTest(snapshot=empty_snapshot):

@@ -1,7 +1,8 @@
 import base64
+from copy import deepcopy
 import os
 from collections import Counter
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import io
@@ -38,7 +39,7 @@ class PortfolioTest(unittest.TestCase):
             if i < 49:
                 file = f"photos/{day}.jpg"
                 (self.portfolio / file).write_bytes(jpeg)
-                photo = {"date": day, "file": file, "caption": "Test caption"}
+                photo = {"date": day, "file": file, "caption": "Test caption" if i else None}
             daily.append({
                 "day": i + 1, "date": day, "mealCodes": meal_codes,
                 "water": 1800 if i < 59 else 750, "photo": photo, "weightKg": 62,
@@ -72,6 +73,7 @@ class PortfolioTest(unittest.TestCase):
         self.assertEqual(seed.records["indicators"][0]["clientRecordId"], "ces-uuncr-2026-11-01")
         self.assertEqual(seed.records["indicators"][1]["clientRecordId"], "ces-ket-2026-11-01")
         self.assertEqual(seed.records["journey"][0]["clientRecordId"], "ces-journey-2026-11-01")
+        self.assertNotIn("note", seed.records["journey"][0])
         self.assertEqual(seed.records["diet"][3]["clientRecordId"], "ces-diet-2026-11-01-4")
         self.assertEqual(seed.records["water"][4]["clientRecordId"], "ces-water-2026-11-01-5")
         self.assertEqual(seed.records["diet"][-1]["clientRecordId"], "ces-diet-2026-12-30-1")
@@ -103,7 +105,7 @@ class PortfolioTest(unittest.TestCase):
             if tool == "medication.plans.create":
                 return {"id": 1}
             if tool == "media.upload":
-                return {"mediaId": f"media-{arguments['filename']}"}
+                return {"mediaId": "med_" + "A" * 43}
             return {}
 
         mcp = Mock()
@@ -120,8 +122,102 @@ class PortfolioTest(unittest.TestCase):
             self.assertEqual(writes[tool], 0)
         for args, _ in calls:
             if args[0] == "diet.records.create":
-                self.assertEqual(args[1]["mediaIds"], ["media-A.jpg"])
+                self.assertEqual(args[1]["mediaIds"], ["med_" + "A" * 43])
                 self.assertEqual(args[1]["remark"], "one bowl")
+
+    def test_full_write_preflight_rejects_incompatible_gateway_before_first_write(self):
+        seed = emma.build_seed(self.portfolio, emma.ANCHOR)
+        cases = (
+            ("health.profile.update", ("properties", "heightCm"), {"type": "string"}, "type"),
+            ("water.records.create", ("properties", "amountMl"), {"maximum": 100}, "maximum"),
+            ("water.records.create", ("properties", "amountMl"), {"minimum": 3000}, "minimum"),
+            ("water.records.create", ("properties", "amountMl"), {"exclusiveMaximum": 100}, "exclusiveMaximum"),
+            ("water.records.create", ("properties", "amountMl"), {"exclusiveMinimum": 3000}, "exclusiveMinimum"),
+            ("media.upload", ("properties", "filename"), {"minLength": 300}, "minLength"),
+            ("media.upload", ("properties", "contentBase64"), {"maxLength": 1}, "maxLength"),
+            ("diet.records.create", ("properties", "mediaIds"), {"minItems": 2}, "minItems"),
+            ("diet.records.create", ("properties", "mediaIds"), {"maxItems": 0}, "maxItems"),
+            ("diet.records.create", ("properties", "mediaIds", "items"), {"type": "integer"}, "items type"),
+            ("weight.records.create", ("properties", "photos", "items", "properties", "angle"),
+             {"minLength": 10}, "nested properties"),
+        )
+        for tool, path, patch_schema, label in (*cases, ("diet.records.create", (), {}, "additionalProperties")):
+            with self.subTest(tool=tool, constraint=label):
+                mcp = emma.Mcp("https://gateway.invalid/mcp", "test-token")
+                mcp.schemas = deepcopy(mcp.local_schemas)
+                schema = mcp.schemas[tool]
+                for key in path:
+                    schema = schema[key]
+                schema.update(patch_schema)
+                if label == "additionalProperties":
+                    del schema["properties"]["remark"]
+                mcp.invoke = Mock(side_effect=lambda invoked, _:
+                                  {"customFoods": []} if invoked == "diet.foods.search"
+                                  else {"records": []} if invoked in {"indicators.manual.list", "water.records.list"}
+                                  else [])
+                with self.assertRaisesRegex(emma.SeedError, "gateway inputSchema"):
+                    emma.import_seed(mcp, seed)
+                self.assertTrue(mcp.invoke.call_args_list)
+                self.assertFalse(any(call.args[0] in mcp.local_schemas for call in mcp.invoke.call_args_list))
+
+    def test_boolean_is_rejected_as_integer_in_local_write_preflight(self):
+        seed = emma.build_seed(self.portfolio, emma.ANCHOR)
+        seed.records["water"][-1]["amountMl"] = True
+        mcp = emma.Mcp("https://gateway.invalid/mcp", "test-token")
+        mcp.schemas = deepcopy(mcp.local_schemas)
+        mcp.invoke = Mock(side_effect=lambda tool, _:
+                          {"customFoods": []} if tool == "diet.foods.search"
+                          else {"records": []} if tool in {"indicators.manual.list", "water.records.list"}
+                          else [])
+        with self.assertRaisesRegex(emma.SeedError, r"local inputSchema at .*amountMl: type"):
+            emma.import_seed(mcp, seed)
+        self.assertFalse(any(call.args[0] in mcp.local_schemas for call in mcp.invoke.call_args_list))
+
+    def test_auth_identity_gates_import(self):
+        argv = ["--portfolio-dir", str(self.portfolio), "--expected-user-id", "17",
+                "--expected-platform-id", "31"]
+        mcp = emma.Mcp("https://gateway.invalid/mcp", "test-token", resolve="gateway.invalid:443:192.0.2.1")
+        identity = {"email": " DEV@SHANMU.LTD ", "user_id": 17, "platform_id": 31}
+        cases = (
+            ("matching identity", identity, "200", None),
+            ("wrong email", dict(identity, email="other@example.test"), "200", None),
+            ("missing email", {"user_id": 17, "platform_id": 31}, "200", None),
+            ("blank email", dict(identity, email="  "), "200", None),
+            ("wrong user_id", dict(identity, user_id=16), "200", None),
+            ("wrong platform_id", dict(identity, platform_id=30), "200", None),
+            ("bool user_id", dict(identity, user_id=True), "200", None),
+            ("non-200", identity, "401", None),
+            ("endpoint unavailable", identity, "000", emma.SeedError("Auth user-context transport failed")),
+        )
+        for label, context, status, transport in cases:
+            with self.subTest(label):
+                mcp.tool = Mock()
+                with patch.object(emma, "post", return_value=(json.dumps(context), status), side_effect=transport) as post, \
+                     patch.object(emma, "connect", return_value=mcp), patch.object(mcp, "start"), \
+                     patch.object(emma, "import_seed") as importer, patch.object(emma, "reconcile", return_value={}), \
+                     redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    self.assertEqual(emma.main(argv), 0 if label == "matching identity" else 1)
+                post.assert_called_once_with("https://gateway.invalid/oauth2/user-context", "test-token",
+                                             None, None, "gateway.invalid:443:192.0.2.1", "Auth user-context")
+                if label == "matching identity":
+                    importer.assert_called_once()
+                else:
+                    importer.assert_not_called()
+                    mcp.tool.assert_not_called()
+
+    def test_explicit_auth_url_requires_tls_for_remote_and_uses_own_resolve(self):
+        mcp = emma.Mcp("https://gateway.invalid/mcp", "test-token", host="gateway.invalid")
+        base = ["--portfolio-dir", "."]
+        with patch.object(emma, "post") as post, self.assertRaisesRegex(emma.SeedError, "HTTPS is required"):
+            emma.verify_identity(mcp, emma.parse_args(base + ["--auth-url", "http://auth.invalid"]))
+        post.assert_not_called()
+        context = {"email": "other@example.test", "user_id": 17, "platform_id": 31}
+        with patch.object(emma, "post", return_value=(json.dumps(context), "200")) as post:
+            emma.verify_identity(mcp, emma.parse_args(base + [
+                "--auth-url", "https://auth.invalid/auth", "--auth-resolve", "auth.invalid:443:192.0.2.2",
+                "--expected-email", "other@example.test"]))
+        post.assert_called_once_with("https://auth.invalid/auth/oauth2/user-context", "test-token",
+                                     None, None, "auth.invalid:443:192.0.2.2", "Auth user-context")
 
     def test_verify_only_reports_missing_records_without_writes(self):
         mcp = Mock()

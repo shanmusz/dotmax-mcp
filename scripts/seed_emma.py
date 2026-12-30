@@ -5,6 +5,7 @@ import base64
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, timedelta
+from decimal import Decimal
 import json
 import os
 from pathlib import Path
@@ -139,7 +140,8 @@ def build_seed(portfolio, anchor):
             path = portfolio / "photos" / f"{original}.jpg"
             if photo["date"] != str(original) or photo["file"] != f"photos/{path.name}":
                 raise SeedError(f"Journey photo metadata does not match {original}")
-            measurement["note"] = photo["caption"]
+            if photo["caption"] is not None:
+                measurement["note"] = photo["caption"]
             seed.journey_photos[str(day)] = validate_image(path)
         seed.records["journey"].append(measurement)
 
@@ -232,6 +234,69 @@ def check_input_schema(tool, schema, contract):
         check_input_schema(f"{tool}.{field}", prop, nested)
 
 
+def schema_error(schema, value, path="$"):
+    """Return the first violation without including argument values in errors."""
+    if schema is False:
+        return f"{path}: disallowed"
+    if schema is True:
+        return None
+    types = {
+        "object": (dict,), "array": (list,), "string": (str,), "integer": (int,),
+        "number": (int, float), "boolean": (bool,), "null": (type(None),),
+    }
+    allowed = schema.get("type", list(types))
+    if isinstance(allowed, str):
+        allowed = [allowed]
+    if not any(type(value) in types.get(name, ()) for name in allowed):
+        return f"{path}: type"
+    if "enum" in schema and not any(
+        value == option and isinstance(value, bool) == isinstance(option, bool)
+        for option in schema["enum"]
+    ):
+        return f"{path}: enum"
+    if isinstance(value, (str, list, dict)):
+        lower, upper = {str: ("minLength", "maxLength"), list: ("minItems", "maxItems"),
+                        dict: ("minProperties", "maxProperties")}[type(value)]
+        if len(value) < schema.get(lower, 0):
+            return f"{path}: {lower}"
+        if upper in schema and len(value) > schema[upper]:
+            return f"{path}: {upper}"
+    if type(value) in (int, float):
+        number = Decimal(str(value))
+        if not number.is_finite():
+            return f"{path}: non-finite number"
+        for keyword, op in (("minimum", "<"), ("maximum", ">"),
+                            ("exclusiveMinimum", "<="), ("exclusiveMaximum", ">=")):
+            if keyword in schema:
+                bound = Decimal(str(schema[keyword]))
+                if {"<": number < bound, ">": number > bound,
+                    "<=": number <= bound, ">=": number >= bound}[op]:
+                    return f"{path}: {keyword}"
+        if "multipleOf" in schema and number % Decimal(str(schema["multipleOf"])):
+            return f"{path}: multipleOf"
+    if isinstance(value, dict):
+        if missing := set(schema.get("required", ())) - value.keys():
+            return f"{path}: required {', '.join(sorted(missing))}"
+        properties = schema.get("properties", {})
+        for key, item in value.items():
+            if error := schema_error(properties.get(key, schema.get("additionalProperties", True)),
+                                     item, f"{path}.{key}"):
+                return error
+    if isinstance(value, list):
+        for i, item in enumerate(value):
+            if error := schema_error(schema.get("items", True), item, f"{path}[{i}]"):
+                return error
+    for keyword, accepted in (("allOf", lambda count, total: count == total),
+                              ("anyOf", lambda count, total: count > 0),
+                              ("oneOf", lambda count, _: count == 1)):
+        if keyword in schema:
+            branches = schema[keyword]
+            matches = sum(schema_error(branch, value, path) is None for branch in branches)
+            if not accepted(matches, len(branches)):
+                return f"{path}: {keyword}"
+    return None
+
+
 def validate_endpoint(endpoint, resolve):
     parsed = urlsplit(endpoint)
     if (parsed.scheme not in {"https", "http"} or not parsed.hostname
@@ -243,11 +308,41 @@ def validate_endpoint(endpoint, resolve):
     return parsed
 
 
+def transport_resolve(endpoint, resolve):
+    parsed = validate_endpoint(endpoint, resolve)
+    if parsed.scheme == "http" and parsed.hostname == "localhost":
+        return f"localhost:{parsed.port or 80}:127.0.0.1,[::1]"
+    return resolve
+
+
+def post(endpoint, token, request, host, resolve, label):
+    # Supply both the credential and the JSON payload over stdin, outside curl's argv.
+    options = {"header": [f"Authorization: Bearer {token}",
+                          "Content-Type: application/json",
+                          "Accept: application/json, text/event-stream"],
+               "request": ["POST"]}
+    if request is not None:
+        options["data-binary"] = [json.dumps(request, allow_nan=False)]
+    if host:
+        options["header"].append(f"Host: {host}")
+    if resolve:
+        options["resolve"] = [resolve]
+    config = "".join(f"{key} = {json.dumps(value)}\n"
+                     for key, values in options.items() for value in values)
+    sent = subprocess.run(
+        ["curl", "-q", "--silent", "--max-time", "90", "--connect-timeout", "10",
+         "--noproxy", "*", "--proto", "=http,https", "--write-out", "\n%{http_code}",
+         "--config", "-", "--", endpoint],
+        input=config, capture_output=True, encoding="utf-8", check=False)
+    if sent.returncode:
+        raise SeedError(f"{label} transport failed (curl exit {sent.returncode})")
+    body, _, status = sent.stdout.rpartition("\n")
+    return body, status
+
+
 class Mcp:
     def __init__(self, endpoint, token, host=None, resolve=None):
-        parsed = validate_endpoint(endpoint, resolve)
-        if parsed.scheme == "http" and parsed.hostname == "localhost":
-            resolve = f"localhost:{parsed.port or 80}:127.0.0.1,[::1]"
+        resolve = transport_resolve(endpoint, resolve)
         self.endpoint = endpoint
         self.token = token
         self.host = host
@@ -255,31 +350,16 @@ class Mcp:
         self.request_id = 0
         self.catalog_version = None
         self.required = set()
+        self.write_samples = []
+        self.schemas = {}
+        self.local_schemas = load_catalog()["writeSchemas"]
 
     def rpc(self, method, params=None, notification=False):
         request = {"jsonrpc": "2.0", "method": method, "params": params or {}}
         if not notification:
             self.request_id += 1
             request["id"] = self.request_id
-        # Supply both the credential and the JSON payload over stdin, outside curl's argv.
-        options = {"header": [f"Authorization: Bearer {self.token}",
-                              "Content-Type: application/json",
-                              "Accept: application/json, text/event-stream"],
-                   "data-binary": [json.dumps(request, allow_nan=False)]}
-        if self.host:
-            options["header"].append(f"Host: {self.host}")
-        if self.resolve:
-            options["resolve"] = [self.resolve]
-        config = "".join(f"{key} = {json.dumps(value)}\n"
-                         for key, values in options.items() for value in values)
-        sent = subprocess.run(
-            ["curl", "-q", "--silent", "--max-time", "90", "--connect-timeout", "10",
-             "--noproxy", "*", "--proto", "=http,https", "--write-out", "\n%{http_code}",
-             "--config", "-", "--", self.endpoint],
-            input=config, capture_output=True, encoding="utf-8", check=False)
-        if sent.returncode:
-            raise SeedError(f"MCP {method} transport failed (curl exit {sent.returncode})")
-        body, _, status = sent.stdout.rpartition("\n")
+        body, status = post(self.endpoint, self.token, request, self.host, self.resolve, f"MCP {method}")
         if not status.startswith("2"):
             raise SeedError(f"MCP {method} failed (HTTP {status})")
         if notification:
@@ -321,13 +401,29 @@ class Mcp:
             name = item["tool"]
             if name in self.required:
                 check_input_schema(name, item.get("inputSchema"), catalog["inputContracts"][name])
+        self.schemas = {item["tool"]: item.get("inputSchema") for item in items}
+        self.preflight(self.write_samples)
         self.catalog_version = result["catalogVersion"]
 
+    def validate_write(self, tool, arguments):
+        for source, schemas in (("local", self.local_schemas), ("gateway", self.schemas)):
+            if error := schema_error(schemas[tool], arguments):
+                raise SeedError(f"{tool} rejected by {source} inputSchema at {error}")
+
+    def preflight(self, samples):
+        for tool, arguments in samples:
+            self.validate_write(tool, arguments)
+        self.write_samples = samples
+
     def invoke(self, tool, arguments=None):
+        if tool in self.local_schemas:
+            self.validate_write(tool, arguments)
         request = {"tool": tool, "arguments": arguments or {}, "catalogVersion": self.catalog_version}
         result = self.tool("invoke", request)
         if result.get("code") == "CATALOG_OUTDATED":
             self.refresh()
+            if tool in self.local_schemas:
+                self.validate_write(tool, arguments)
             request["catalogVersion"] = self.catalog_version
             result = self.tool("invoke", request)
         if not 200 <= result["status"] < 300:
@@ -359,44 +455,76 @@ def find_food(mcp, food):
     return matches[0]
 
 
-def upload(mcp, source, purpose, filename):
-    photo = mcp.invoke("media.upload", {
-        "purpose": purpose, "contentBase64": base64.b64encode(source.read_bytes()).decode("ascii"),
-        "filename": filename,
-    })
-    media_id = photo.get("mediaId")
-    if not isinstance(media_id, str) or not media_id:
-        raise SeedError(f"media.upload did not return a mediaId for {filename}")
-    return media_id
+@dataclass(frozen=True)
+class WriteResult:
+    name: tuple
+    field: str
+    low: object
+    high: object
 
 
-def import_seed(mcp, seed):
+def resolve_arguments(value, results, high=False):
+    if isinstance(value, WriteResult):
+        if results is None:
+            return value.high if high else value.low
+        result = results[value.name][value.field]
+        if type(value.low) is int:
+            if type(result) is str and re.fullmatch(r"[0-9]+", result):
+                result = int(result)
+            if type(result) is not int or not value.low <= result <= value.high:
+                raise SeedError(f"Unexpected write response field: {value.field}")
+        elif type(result) is not str or (value.field == "mediaId" and
+                                      not re.fullmatch(r"med_[A-Za-z0-9_-]{43}", result)):
+            raise SeedError(f"Unexpected write response field: {value.field}")
+        return result
+    if isinstance(value, list):
+        return [resolve_arguments(item, results, high) for item in value]
+    if isinstance(value, dict):
+        return {key: resolve_arguments(item, results, high) for key, item in value.items()}
+    return value
+
+
+def plan_import(mcp, seed):
     existing = {kind: {row.get("clientRecordId") for row in list_records(mcp, seed, kind)}
                 for kind in RECORD_TOOLS}
     pending = {kind: [row for row in rows if row["clientRecordId"] not in existing[kind]]
                for kind, rows in seed.records.items()}
-
-    mcp.invoke("health.profile.update", PROFILE)
-    for goal in seed.goal_requests():
-        mcp.invoke("health.goals.upsert", goal)
-    plan_id = int(mcp.invoke("medication.plans.create", seed.medication_plan())["id"])
+    writes = [("health.profile.update", PROFILE, None)]
+    writes.extend(("health.goals.upsert", goal, None) for goal in seed.goal_requests())
+    plan_key = ("plan", "emma")
+    writes.append(("medication.plans.create", seed.medication_plan(), plan_key))
 
     foods = {}
     for code, food in seed.foods.items():
-        foods[code] = find_food(mcp, food) or mcp.invoke("diet.foods.custom.create", food)
+        if found := find_food(mcp, food):
+            foods[code] = found
+        else:
+            key = ("food", code)
+            writes.append(("diet.foods.custom.create", dict(food, sourceType="USER_CUSTOM"), key))
+            foods[code] = {"id": WriteResult(key, "id", 1, 2**63 - 1),
+                           "dataVersion": WriteResult(key, "dataVersion", 1, 1),
+                           "sourceType": "USER_CUSTOM"}
+
+    def add_photo(key, path, purpose, filename):
+        writes.append(("media.upload", {
+            "purpose": purpose, "filename": filename,
+            "contentBase64": base64.b64encode(path.read_bytes()).decode("ascii"),
+        }, key))
+        # v0.9.1 creates med_ followed by a 43-character base64url ID.
+        sample = "med_" + "A" * 43
+        return WriteResult(key, "mediaId", sample, sample)
 
     needed_codes = {row["mealCode"] for row in pending["diet"]}
-    meal_media = {code: upload(mcp, path, "diet", path.name)
+    meal_media = {code: add_photo(("diet", code), path, "diet", path.name)
                   for code, path in seed.meal_photos.items() if code in needed_codes}
     needed_dates = {row["localDate"] for row in pending["journey"]}
-    journey_media = {day: upload(mcp, path, "journey", f"{day}.jpg")
+    journey_media = {day: add_photo(("journey", day), path, "journey", f"{day}.jpg")
                      for day, path in seed.journey_photos.items() if day in needed_dates}
-
     for kind, (tool, _) in RECORD_TOOLS.items():
         for planned in pending[kind]:
             row = dict(planned)
             if kind == "dose":
-                row["planId"] = plan_id
+                row["planId"] = WriteResult(plan_key, "id", 1, 2**63 - 1)
             if kind == "journey" and row["localDate"] in journey_media:
                 row["photos"] = [{"mediaId": journey_media[row["localDate"]], "angle": "FRONT"}]
             if kind == "diet":
@@ -406,7 +534,25 @@ def import_seed(mcp, seed):
                 row["foodSnapshot"] = {"catalogScope": "USER", "foodId": food["id"],
                                        "dataVersion": food["dataVersion"],
                                        "sourceType": food["sourceType"]}
-            mcp.invoke(tool, row)
+            writes.append((tool, row, None))
+    return writes
+
+
+def import_seed(mcp, seed):
+    writes = plan_import(mcp, seed)
+    samples = []
+    for tool, arguments, _ in writes:
+        low = resolve_arguments(arguments, None)
+        high = resolve_arguments(arguments, None, high=True)
+        samples.append((tool, low))
+        if high != low:
+            samples.append((tool, high))
+    mcp.preflight(samples)
+    results = {}
+    for tool, arguments, key in writes:
+        receipt = mcp.invoke(tool, resolve_arguments(arguments, results))
+        if key is not None:
+            results[key] = receipt
 
 
 def has_front_photo(row):
@@ -513,6 +659,47 @@ def reconcile(mcp, seed):
     }
 
 
+def identity_id(value):
+    if type(value) is int and value > 0:
+        return str(value)
+    if type(value) is str and re.fullmatch(r"[1-9][0-9]*", value):
+        return value
+    raise SeedError("Auth user-context returned an invalid user_id or platform_id")
+
+
+def verify_identity(mcp, args):
+    prefix = f"DOTMAX_MCP_{args.environment.upper()}"
+    auth = (args.auth_url or os.environ.get(f"{prefix}_AUTH_URL")
+            or os.environ.get("DOTMAX_MCP_AUTH_URL"))
+    mcp_url = urlsplit(mcp.endpoint)
+    auth_url = urlsplit(auth) if auth else mcp_url._replace(path="")
+    path = auth_url.path.rstrip("/")
+    if not path.endswith("/oauth2/user-context"):
+        path += "/oauth2/user-context"
+    endpoint = urlunsplit(auth_url._replace(path=path))
+    same_origin = (auth_url.scheme, auth_url.netloc) == (mcp_url.scheme, mcp_url.netloc)
+    resolve = args.auth_resolve
+    if same_origin and not resolve and mcp_url.scheme == "https":
+        resolve = mcp.resolve
+    resolve = transport_resolve(endpoint, resolve)
+    host = mcp.host if same_origin else None
+    body, status = post(endpoint, mcp.token, None, host, resolve, "Auth user-context")
+    if status != "200":
+        raise SeedError(f"Auth user-context failed (HTTP {status})")
+    context = json.loads(body)
+    if not isinstance(context, dict):
+        raise SeedError("Auth user-context must return a JSON object")
+    email = context.get("email")
+    expected_email = args.expected_email.strip().casefold()
+    if not expected_email or not isinstance(email, str) or email.strip().casefold() != expected_email:
+        raise SeedError("Auth user-context email is missing or does not match the expected account")
+    for field in ("user_id", "platform_id"):
+        actual = identity_id(context.get(field))
+        expected = getattr(args, f"expected_{field}")
+        if expected is not None and actual != identity_id(expected):
+            raise SeedError(f"Auth user-context {field} does not match the expected account")
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--portfolio-dir", required=True, type=Path)
@@ -524,6 +711,11 @@ def parse_args(argv):
     address.add_argument("--base-url", help="Gateway origin or base path; /mcp is appended")
     parser.add_argument("--host", help="Override the HTTP Host header")
     parser.add_argument("--resolve", help="curl resolve entry (HOST:PORT:ADDRESS)")
+    parser.add_argument("--auth-url", help="Auth base URL or full /oauth2/user-context URL")
+    parser.add_argument("--auth-resolve", help="curl resolve for a separate Auth origin")
+    parser.add_argument("--expected-email", default="dev@shanmu.ltd")
+    parser.add_argument("--expected-user-id")
+    parser.add_argument("--expected-platform-id")
     parser.add_argument("--token", help="OAuth bearer token; prefer DOTMAX_MCP_TOKEN")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true")
@@ -572,6 +764,7 @@ def main(argv=None):
             }
             mcp.start(required)
             if not args.verify_only:
+                verify_identity(mcp, args)
                 import_seed(mcp, seed)
             output = reconcile(mcp, seed)
             output["mode"] = "verify-only" if args.verify_only else "import"

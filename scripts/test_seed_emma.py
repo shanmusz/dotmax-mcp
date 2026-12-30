@@ -250,13 +250,19 @@ class PortfolioTest(unittest.TestCase):
         with patch.object(emma, "post") as post, self.assertRaisesRegex(emma.SeedError, "HTTPS is required"):
             emma.verify_identity(mcp, emma.parse_args(base + ["--auth-url", "http://auth.invalid"]))
         post.assert_not_called()
-        context = {"email": "other@example.test", "user_id": 17, "platform_id": 31}
+        context = {"email": " DEV@SHANMU.LTD ", "user_id": 17, "platform_id": 31}
         with patch.object(emma, "post", return_value=(json.dumps(context), "200")) as post:
             emma.verify_identity(mcp, emma.parse_args(base + [
-                "--auth-url", "https://auth.invalid/auth", "--auth-resolve", "auth.invalid:443:192.0.2.2",
-                "--expected-email", "other@example.test"]))
+                "--auth-url", "https://auth.invalid/auth", "--auth-resolve", "auth.invalid:443:192.0.2.2"]))
         post.assert_called_once_with("https://auth.invalid/auth/oauth2/user-context", "test-token",
                                      None, None, "auth.invalid:443:192.0.2.2", "Auth user-context")
+
+    def test_cli_cannot_override_the_locked_account(self):
+        with patch.object(emma, "connect") as connect, redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as failure:
+                emma.main(["--portfolio-dir", str(self.portfolio), "--expected-email", "other@example.test"])
+        self.assertEqual(failure.exception.code, 2)
+        connect.assert_not_called()
 
     def test_verify_only_reports_missing_records_without_writes(self):
         mcp = Mock()
@@ -322,18 +328,39 @@ class PortfolioTest(unittest.TestCase):
         self.assertEqual(report["attachments"]["journeyWithFrontPhotos"], 49)
         self.assertIn("cannot compare image bytes", report["attachments"]["verificationScope"])
 
-        dose = rows["medication.logs.list"][0]
+        meal = rows["diet.records.list"][0]
+        water = rows["water.records.list"][0]
         journey = rows["weight.records.list"][0]
-        cases = (
-            ("wrong plan", dose, "planId", 92, "dose", "ces-dose-2026-11-01"),
-            ("wrong angle", journey, "photos", [{"angle": "SIDE"}], "journey", "ces-journey-2026-11-01"),
-        )
-        for label, row, field, bad_value, kind, client_id in cases:
-            with self.subTest(label):
+        dose = rows["medication.logs.list"][0]
+        numeric, _, color = rows["indicators.manual.list"][:3]
+
+        equivalent_time = meal["recordTime"].replace("T", " ") + ".000"
+        with patch.dict(meal, {"recordTime": equivalent_time, "carbs": meal["carbs"] + 1e-8}):
+            self.assertTrue(emma.reconcile(mcp, seed)["ok"])
+
+        cases = {
+            "diet": (meal, {"name": "Wrong dish", "dietPeriod": "DINNER",
+                            "localDate": "2026-11-02", "recordTime": "2026-11-01T18:45:00",
+                            "calories": 1234, "proteins": 0, "carbs": 100, "fats": 100, "photoCount": 0}),
+            "water": (water, {"amountMl": 12, "localDate": "2026-11-02",
+                              "recordTime": "2026-11-01T11:00:00"}),
+            "journey": (journey, {"weightKg": 123, "photos": [{"angle": "SIDE"}]}),
+            "indicators": (numeric, {"indicatorCode": "KET", "valueNum": 123}),
+            "dose": (dose, {"planId": 92, "actualDoseAmount": 1, "actualDoseUnit": "ML"}),
+        }
+        checks = [(kind, row, field, bad_value) for kind, (row, changes) in cases.items()
+                  for field, bad_value in changes.items()]
+        checks.extend([("indicators", color, "valueText", "#FFFFFF"),
+                       ("indicators", color, "valueNum", 1)])
+        for kind, row, field, bad_value in checks:
+            with self.subTest(kind=kind, field=field):
+                client_id = row["clientRecordId"]
                 with patch.dict(row, {field: bad_value}):
                     report = emma.reconcile(mcp, seed)
                 self.assertFalse(report["ok"])
                 self.assertEqual(report["records"][kind]["mismatchedIds"], [client_id])
+                self.assertEqual(report["records"][kind]["mismatchedFields"], {client_id: [field]})
+                self.assertEqual(report["records"][kind]["matched"], len(seed.records[kind]) - 1)
 
         for empty_snapshot in (None, [], [{"code": "HI", "value": None}]):
             with self.subTest(snapshot=empty_snapshot):

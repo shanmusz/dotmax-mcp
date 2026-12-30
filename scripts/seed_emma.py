@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -16,6 +17,7 @@ import sys
 from urllib.parse import urlsplit, urlunsplit
 
 ANCHOR = date(2026, 12, 30)
+LOCKED_DEMO_EMAIL = "dev@shanmu.ltd"
 MEDICATION = "Tirzepatide (Zepbound)"
 PROFILE = {"heightCm": 162.56, "weightKg": 62}
 GOALS = {"WATER_ML": 1800, "PROTEIN_G": 90, "WEIGHT_KG": 60}
@@ -631,38 +633,66 @@ def has_front_photo(row):
     return any(photo.get("angle") == "FRONT" for photo in row.get("photos") or [])
 
 
+RECORD_FIELDS = {
+    "dose": ("actualDoseAmount", "actualDoseUnit", "status", "route"),
+    "indicators": ("indicatorCode", "valueNum", "valueText"),
+    "journey": ("weightKg", "note"),
+    "diet": ("dietPeriod", "name", "quantity", "unit", "calories", "proteins", "carbs", "fats", "remark"),
+    "water": ("amountMl", "drinkType", "drinkName"),
+}
+
+
+def same_value(actual, expected):
+    if type(expected) in (int, float):
+        return type(actual) in (int, float) and math.isclose(
+            actual, expected, rel_tol=1e-9, abs_tol=1e-6)
+    return actual == expected
+
+
+def same_record_time(actual, expected):
+    if not isinstance(actual, str):
+        return False
+    try:
+        return datetime.fromisoformat(actual) == datetime.fromisoformat(expected)
+    except ValueError:
+        return False
+
+
+def has_diet_photo(row):
+    count = row.get("photoCount")
+    return type(count) is int and count >= 1
+
+
 def compare_records(seed, kind, observed, plan_id):
     expected = {row["clientRecordId"]: row for row in seed.records[kind]}
     ids = [row["clientRecordId"] for row in observed if row.get("clientRecordId") in expected]
     counts = Counter(ids)
+    duplicates = {key for key, count in counts.items() if count > 1}
     actual = {row["clientRecordId"]: row for row in observed if row.get("clientRecordId") in expected}
-    mismatched = []
+    mismatched = {}
     for key, row in actual.items():
         planned = expected[key]
-        matches = row.get("localDate") == planned["localDate"]
-        if kind == "dose":
-            matches &= all(row.get(field) == planned[field] for field in
-                           ("actualDoseAmount", "actualDoseUnit", "status"))
-            matches &= plan_id is not None and str(row.get("planId")) == str(plan_id)
-        elif kind == "indicators":
-            matches &= all(row.get(field) == planned.get(field) for field in
-                           ("indicatorCode", "valueNum", "valueText"))
-        elif kind == "journey":
-            matches &= (row.get("weightKg") == planned["weightKg"]
-                        and row.get("note") == planned.get("note")
-                        and (has_front_photo(row) if planned["localDate"] in seed.journey_photos
-                             else not row.get("photos")))
-        elif kind == "diet":
-            matches &= row.get("photoCount", 0) >= 1 and row.get("remark") == planned["remark"]
-        elif kind == "water":
-            matches &= row.get("amountMl") == planned["amountMl"]
-        if not matches:
-            mismatched.append(key)
+        fields = ("localDate", *RECORD_FIELDS[kind])
+        differences = [field for field in fields if not same_value(row.get(field), planned.get(field))]
+        if not same_record_time(row.get("recordTime"), planned["recordTime"]):
+            differences.append("recordTime")
+        if kind == "dose" and (plan_id is None or str(row.get("planId")) != str(plan_id)):
+            differences.append("planId")
+        if kind == "journey":
+            should_have_photo = planned["localDate"] in seed.journey_photos
+            if (should_have_photo and not has_front_photo(row)) or (not should_have_photo and row.get("photos")):
+                differences.append("photos")
+        if kind == "diet" and not has_diet_photo(row):
+            differences.append("photoCount")
+        if differences:
+            mismatched[key] = sorted(differences)
     return {
-        "expected": len(expected), "matched": len(actual), "observedInRange": len(observed),
+        "expected": len(expected), "matched": len(actual.keys() - (duplicates | mismatched.keys())),
+        "observedInRange": len(observed),
         "missingIds": sorted(expected.keys() - actual.keys()),
-        "duplicateIds": sorted(key for key, count in counts.items() if count > 1),
+        "duplicateIds": sorted(duplicates),
         "mismatchedIds": sorted(mismatched),
+        "mismatchedFields": dict(sorted(mismatched.items())),
     }, actual
 
 
@@ -678,7 +708,7 @@ def reconcile(mcp, seed):
         family_records[kind] = actual
     manual = family_records["indicators"]
     attachments = {
-        "dietWithPhotos": sum(row.get("photoCount", 0) >= 1 for row in family_records["diet"].values()),
+        "dietWithPhotos": sum(has_diet_photo(row) for row in family_records["diet"].values()),
         "journeyWithFrontPhotos": sum(has_front_photo(row) for row in family_records["journey"].values()),
         "verificationScope": "Record attachment metadata only; list tools cannot compare image bytes.",
     }
@@ -762,9 +792,8 @@ def verify_identity(mcp, args):
     if not isinstance(context, dict):
         raise SeedError("Auth user-context must return a JSON object")
     email = context.get("email")
-    expected_email = args.expected_email.strip().casefold()
-    if not expected_email or not isinstance(email, str) or email.strip().casefold() != expected_email:
-        raise SeedError("Auth user-context email is missing or does not match the expected account")
+    if not isinstance(email, str) or email.strip().casefold() != LOCKED_DEMO_EMAIL:
+        raise SeedError(f"Auth user-context email must match the locked demo account {LOCKED_DEMO_EMAIL}")
     for field in ("user_id", "platform_id"):
         actual = identity_id(context.get(field))
         expected = getattr(args, f"expected_{field}")
@@ -785,7 +814,6 @@ def parse_args(argv):
     parser.add_argument("--resolve", help="curl resolve entry (HOST:PORT:ADDRESS)")
     parser.add_argument("--auth-url", help="Auth base URL or full /oauth2/user-context URL")
     parser.add_argument("--auth-resolve", help="curl resolve for a separate Auth origin")
-    parser.add_argument("--expected-email", default="dev@shanmu.ltd")
     parser.add_argument("--expected-user-id")
     parser.add_argument("--expected-platform-id")
     parser.add_argument("--token", help="OAuth bearer token; prefer DOTMAX_MCP_TOKEN")

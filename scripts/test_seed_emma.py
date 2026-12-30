@@ -264,6 +264,34 @@ class PortfolioTest(unittest.TestCase):
         self.assertEqual(failure.exception.code, 2)
         connect.assert_not_called()
 
+    def test_verify_only_requires_auth_before_any_mcp_request(self):
+        argv = ["--portfolio-dir", str(self.portfolio), "--verify-only",
+                "--expected-user-id", "17", "--expected-platform-id", "31"]
+        identity = {"email": " DEV@SHANMU.LTD ", "user_id": 17, "platform_id": 31}
+        cases = (
+            ("authorized", identity, "200", None),
+            ("wrong account", {**identity, "email": "other@example.test"}, "200", None),
+            ("wrong user", {**identity, "user_id": 18}, "200", None),
+            ("wrong platform", {**identity, "platform_id": 32}, "200", None),
+            ("Auth rejected", identity, "401", None),
+            ("Auth unavailable", identity, "000", emma.SeedError("Auth user-context transport failed")),
+        )
+        for label, context, status, error in cases:
+            with self.subTest(label), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                mcp = emma.Mcp("https://gateway.invalid/mcp", "test-token")
+                calls = Mock()
+                with patch.object(emma, "connect", return_value=mcp), \
+                     patch.object(emma, "import_seed") as importer, \
+                     patch.object(emma, "post", calls.auth), patch.object(mcp, "start", calls.start), \
+                     patch.object(emma, "reconcile", calls.reconcile):
+                    calls.auth.return_value = (json.dumps(context), status)
+                    calls.auth.side_effect = error
+                    calls.reconcile.return_value = {"ok": True}
+                    self.assertEqual(emma.main(argv), 0 if label == "authorized" else 1)
+                call_order = [call[0] for call in calls.mock_calls]
+                self.assertEqual(call_order, ["auth", "start", "reconcile"] if label == "authorized" else ["auth"])
+                importer.assert_not_called()
+
     def test_verify_only_reports_missing_records_without_writes(self):
         mcp = Mock()
         values = {
@@ -275,7 +303,8 @@ class PortfolioTest(unittest.TestCase):
         }
         mcp.invoke.side_effect = lambda tool, *_: values.get(tool, [])
         output = io.StringIO()
-        with patch.object(emma, "connect", return_value=mcp), redirect_stdout(output):
+        with patch.object(emma, "connect", return_value=mcp), patch.object(emma, "verify_identity"), \
+             redirect_stdout(output):
             status = emma.main(["--portfolio-dir", str(self.portfolio), "--verify-only"])
         self.assertEqual(status, 1)
         result = json.loads(output.getvalue())
@@ -298,9 +327,11 @@ class PortfolioTest(unittest.TestCase):
             row["photoCount"] = 1
         for row in rows["weight.records.list"]:
             row["photos"] = [{"angle": "FRONT"}] if row["localDate"] in seed.journey_photos else []
-        regimen = {"doseAmount": 5, "doseUnit": "MG", "route": "SUBCUTANEOUS", "frequencyType": "WEEKLY"}
+        regimen = {"doseAmount": 5, "doseUnit": "MG", "route": "SUBCUTANEOUS", "frequencyType": "WEEKLY",
+                   "effectiveDate": "2026-11-01"}
         plan = {"clientRecordId": "emma-plan", "id": "91", "medicationName": "Tirzepatide (Zepbound)",
-                "medicationCategory": "GLP1", "startDate": "2026-11-01", "activeVersion": regimen}
+                "medicationCategory": "GLP1", "startDate": "2026-11-01", "status": "ACTIVE",
+                "activeVersion": regimen}
         values = {
             "medication.logs.summary": {"takenDays": 9, "firstTakenDate": "2026-11-01"},
             "health.urine.snapshot": [{"code": "HI", "value": "#F1E2A2"}],
@@ -385,6 +416,9 @@ class PortfolioTest(unittest.TestCase):
             (plan, "medicationCategory", "OTHER", "medicationCategory"),
             (plan, "startDate", "2026-11-02", "startDate"),
             (plan, "activeVersion", None, "activeVersion"),
+            (plan, "activeVersion", {}, "activeVersion"),
+            (plan, "status", "PAUSED", "status"),
+            (regimen, "effectiveDate", "2026-11-02", "activeVersion.effectiveDate"),
             (regimen, "doseAmount", 2.5, "activeVersion.doseAmount"),
             (regimen, "doseUnit", "ML", "activeVersion.doseUnit"),
             (regimen, "route", "ORAL", "activeVersion.route"),
@@ -392,14 +426,27 @@ class PortfolioTest(unittest.TestCase):
         ]
         for target, field, value, expected_field in plan_changes:
             with self.subTest(planField=expected_field), patch.dict(target, {field: value}):
-                report = emma.reconcile(mcp, seed)
+                output = io.StringIO()
+                with patch.object(emma, "connect", return_value=mcp), patch.object(emma, "verify_identity"), \
+                     redirect_stdout(output):
+                    self.assertEqual(emma.main(["--portfolio-dir", str(self.portfolio), "--verify-only"]), 1)
+                report = json.loads(output.getvalue())
                 self.assertFalse(report["ok"])
                 self.assertEqual(report["medicationPlan"]["matched"], 0)
                 self.assertEqual(report["medicationPlan"]["mismatchedFields"], [expected_field])
                 self.assertEqual(report["records"]["dose"]["matched"], 0)
 
-        for field in ("heightCm", "weightKg"):
-            with self.subTest(profileField=field), patch.dict(values["health.profile.get"], {field: "61.5"}):
+        raw_profile = values["health.profile.get"]
+        for height, weight in (("162.56cm", "62kg"), (" 162.56 CM ", "62 Kg   ")):
+            with self.subTest(height=height, weight=weight), patch.dict(raw_profile, {
+                "heightCm": height, "weightKg": weight,
+            }):
+                self.assertTrue(emma.reconcile(mcp, seed)["ok"])
+        for field, bad_value in (("heightCm", "61.5"), ("weightKg", "61.5"),
+                                 ("heightCm", "64in"), ("weightKg", "136lb"),
+                                 ("heightCm", "162.56kg"), ("weightKg", "62cm"),
+                                 ("heightCm", "unknown cm"), ("weightKg", "kg")):
+            with self.subTest(profileField=field, actual=bad_value), patch.dict(raw_profile, {field: bad_value}):
                 report = emma.reconcile(mcp, seed)
                 self.assertFalse(report["ok"])
                 self.assertEqual(report["profile"]["mismatchedFields"], [field])

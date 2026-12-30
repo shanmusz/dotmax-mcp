@@ -20,6 +20,7 @@ ANCHOR = date(2026, 12, 30)
 LOCKED_DEMO_EMAIL = "dev@shanmu.ltd"
 MEDICATION = "Tirzepatide (Zepbound)"
 PROFILE = {"heightCm": 162.56, "weightKg": 62}
+PROFILE_UNITS = {"heightCm": "cm", "weightKg": "kg"}
 GOALS = {"WATER_ML": 1800, "PROTEIN_G": 90, "WEIGHT_KG": 60}
 INDICATORS = {"UUNCr": ("uuncr", "ratio"), "KET": ("ket", "ketones"), "HI": ("hi", None)}
 SOURCE = "MCP_AGENT"
@@ -711,6 +712,17 @@ def exact_number(actual, expected):
     return number.is_finite() and number == Decimal(str(expected))
 
 
+def profile_measurement_matches(field, actual):
+    if isinstance(actual, str):
+        unit = PROFILE_UNITS[field]
+        match = re.fullmatch(rf"([+-]?[0-9]+(?:\.[0-9]+)?)(?:\s*{unit})?",
+                             actual.strip(), re.IGNORECASE | re.ASCII)
+        if not match:
+            return False
+        actual = match[1]
+    return exact_number(actual, PROFILE[field])
+
+
 def reconcile_plan(seed, plans):
     expected = seed.medication_plan()
     key = expected["clientRecordId"]
@@ -726,12 +738,16 @@ def reconcile_plan(seed, plans):
             differences.append("id")
         differences.extend(field for field in ("medicationName", "medicationCategory", "startDate")
                            if plan.get(field) != expected[field])
+        if plan.get("status") != "ACTIVE":
+            differences.append("status")
         version = plan.get("activeVersion")
-        if not isinstance(version, dict):
+        if not isinstance(version, dict) or not version:
             differences.append("activeVersion")
         else:
             differences.extend(f"activeVersion.{field}" for field in ("doseUnit", "route", "frequencyType")
                                if version.get(field) != expected[field])
+            if version.get("effectiveDate") != expected["startDate"]:
+                differences.append("activeVersion.effectiveDate")
             if not exact_number(version.get("doseAmount"), expected["doseAmount"]):
                 differences.append("activeVersion.doseAmount")
     return plan_id, {"clientRecordId": key, "found": bool(plan), "observed": len(matches),
@@ -787,7 +803,7 @@ def reconcile(mcp, seed):
                         or goals[goal].get("effectiveFrom") != str(seed.start)]
     raw_profile = mcp.invoke("health.profile.get")
     profile = {key: raw_profile.get(key) for key in PROFILE}
-    profile_differences = [key for key, value in profile.items() if not exact_number(value, PROFILE[key])]
+    profile_differences = [key for key, value in profile.items() if not profile_measurement_matches(key, value)]
     ok = (
         all(not any(item[field] for field in ("missingIds", "duplicateIds", "mismatchedIds"))
             for item in count_checks.values())
@@ -909,9 +925,9 @@ def main(argv=None):
             required = READS if args.verify_only else READS | WRITES | {
                 tool for tool, _ in RECORD_TOOLS.values()
             }
+            verify_identity(mcp, args)
             mcp.start(required)
             if not args.verify_only:
-                verify_identity(mcp, args)
                 import_seed(mcp, seed)
             output = reconcile(mcp, seed)
             output["mode"] = "verify-only" if args.verify_only else "import"

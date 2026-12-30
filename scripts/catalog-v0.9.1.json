@@ -1,0 +1,44 @@
+{
+  "health:read": [
+    "health.summary.daily",
+    "health.urine.snapshot",
+    "health.urine.trends",
+    "health.report.get",
+    "health.goals.get",
+    "diet.records.list",
+    "diet.foods.search",
+    "diet.foods.detail",
+    "water.records.list",
+    "weight.records.list",
+    "medication.plans.list",
+    "medication.logs.list",
+    "medication.logs.summary",
+    "mood.notes.list",
+    "indicators.manual.list",
+    "health.profile.get"
+  ],
+  "logs:write": [
+    "diet.records.create",
+    "diet.records.update",
+    "diet.records.delete",
+    "water.records.create",
+    "water.records.delete",
+    "weight.records.create",
+    "weight.records.delete",
+    "medication.logs.create",
+    "mood.notes.upsert",
+    "indicators.manual.create",
+    "indicators.manual.delete",
+    "media.upload"
+  ],
+  "device:read": [
+    "device.list",
+    "device.status.get"
+  ],
+  "health:manage": [
+    "health.profile.update",
+    "health.goals.upsert",
+    "medication.plans.create",
+    "diet.foods.custom.create"
+  ]
+}

@@ -4,7 +4,7 @@
 
 [DOTMAX G1](https://dotmax.net) mounts on the toilet rim and tracks protein metabolism (`UUNCr` / legacy `UREA`), fat burning (`KET`) and hydration (`HI`) trends at home. Connect your assistant to review these trends alongside food, water, weight and manual wellness logs, record an entry you approve, or check your device status.
 
-## What's included (v0.8.0 · `2026.12.29.34t`)
+## What's included (v0.9.1 · `2026.12.29.34t`)
 
 - Read measurements with `health.profile.get` (health:read). Only with explicit user confirmation and `health:manage`, use `health.profile.update` for changed numeric heightCm, weightKg or waistCm, `health.goals.upsert` for an effective date range, `medication.plans.create` for an existing confirmed plan, or `diet.foods.custom.create` for a private food. Verify goals with `health.goals.get` using date. Reuse the same clientRecordId on plan retries. Never infer a category or dose. Search before retrying a custom food creation because it has no idempotency key.
 

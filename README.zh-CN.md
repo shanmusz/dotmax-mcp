@@ -4,7 +4,7 @@
 
 DOTMAX G1 帮你在家查看蛋白质代谢（`UUNCr`，过渡期兼容 `UREA`）、脂肪燃烧（`KET`）和水合状态（`HI`）趋势。连接后，可让助手对照饮食、饮水、体重和手填健康记录查看趋势，或在你确认后写入记录。
 
-## 核心能力（v0.8.0 · `2026.12.29.34t`）
+## 核心能力（v0.9.1 · `2026.12.29.34t`）
 
 - 用 `health.profile.get` 读取身高、档案体重和腰围。用户确认并授予 `health:manage` 后，可用 `health.profile.update` 仅提交变更的体测值，用 `health.goals.upsert` 设置指定日期范围的目标，用 `medication.plans.create` 记录已有计划，用 `diet.foods.custom.create` 新增私人食物。计划重试需复用 clientRecordId，私人食物重试前先搜索查重。
 
